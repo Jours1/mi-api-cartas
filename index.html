@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Mi web de cartas</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 900px;
+      margin: 30px auto;
+      padding: 20px;
+      background: #f7f7f7;
+    }
+    h1, h2 {
+      margin-top: 0;
+    }
+    input, textarea, button {
+      margin: 6px 0;
+      padding: 10px;
+      width: 100%;
+      max-width: 600px;
+      box-sizing: border-box;
+    }
+    textarea {
+      min-height: 140px;
+      resize: vertical;
+    }
+    button {
+      cursor: pointer;
+    }
+    .caja {
+      background: white;
+      border: 1px solid #ddd;
+      padding: 16px;
+      margin-bottom: 20px;
+      border-radius: 10px;
+    }
+    pre {
+      background: #f0f0f0;
+      padding: 12px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      border-radius: 6px;
+    }
+    .carta {
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 12px;
+      margin-top: 10px;
+      background: #fafafa;
+    }
+  </style>
+</head>
+<body>
+  <h1>Mi web de cartas</h1>
+  <p>Servidor web funcionando</p>
+
+  <div class="caja">
+    <h2>Registro</h2>
+    <form id="registroForm">
+      <input type="text" id="registroNombre" placeholder="Nombre" required>
+      <input type="password" id="registroPassword" placeholder="Password" required>
+      <button type="submit">Crear cuenta</button>
+    </form>
+  </div>
+
+  <div class="caja">
+    <h2>Login</h2>
+    <form id="loginForm">
+      <input type="text" id="loginNombre" placeholder="Nombre" required>
+      <input type="password" id="loginPassword" placeholder="Password" required>
+      <button type="submit">Entrar</button>
+    </form>
+  </div>
+
+  <div class="caja">
+    <h2>Sesión actual</h2>
+    <p><strong>Token:</strong></p>
+    <pre id="tokenActual">(todavía no has iniciado sesión)</pre>
+  </div>
+
+  <div class="caja">
+    <h2>Crear carta</h2>
+    <form id="cartaForm">
+      <input type="text" id="tituloCarta" placeholder="Título de la carta" required>
+      <textarea id="contenidoCarta" placeholder="Escribe aquí tu carta..." required></textarea>
+      <button type="submit">Guardar carta</button>
+    </form>
+  </div>
+
+  <div class="caja">
+    <h2>Mis cartas</h2>
+    <button id="btnCargarCartas">Ver mis cartas</button>
+    <div id="listaCartas"></div>
+  </div>
+
+  <div class="caja">
+    <h2>Resultado</h2>
+    <pre id="resultado"></pre>
+  </div>
+
+  <script>
+    const registroForm = document.getElementById("registroForm");
+    const loginForm = document.getElementById("loginForm");
+    const cartaForm = document.getElementById("cartaForm");
+    const resultado = document.getElementById("resultado");
+    const tokenActual = document.getElementById("tokenActual");
+    const btnCargarCartas = document.getElementById("btnCargarCartas");
+    const listaCartas = document.getElementById("listaCartas");
+
+    let tokenGuardado = localStorage.getItem("token") || "";
+    mostrarToken();
+
+    function mostrarToken() {
+      if (tokenGuardado) {
+        tokenActual.textContent = tokenGuardado;
+      } else {
+        tokenActual.textContent = "(todavía no has iniciado sesión)";
+      }
+    }
+
+    function mostrarResultado(data) {
+      resultado.textContent = JSON.stringify(data, null, 2);
+    }
+
+    registroForm.addEventListener("submit", async function(e) {
+      e.preventDefault();
+
+      const nombre = document.getElementById("registroNombre").value;
+      const password = document.getElementById("registroPassword").value;
+
+      const res = await fetch("/registro", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ nombre, password })
+      });
+
+      const data = await res.json();
+      mostrarResultado(data);
+    });
+
+    loginForm.addEventListener("submit", async function(e) {
+      e.preventDefault();
+
+      const nombre = document.getElementById("loginNombre").value;
+      const password = document.getElementById("loginPassword").value;
+
+      const res = await fetch("/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ nombre, password })
+      });
+
+      const data = await res.json();
+
+      if (data.token) {
+        tokenGuardado = data.token;
+        localStorage.setItem("token", tokenGuardado);
+        mostrarToken();
+      }
+
+      mostrarResultado(data);
+    });
+
+    cartaForm.addEventListener("submit", async function(e) {
+      e.preventDefault();
+
+      if (!tokenGuardado) {
+        mostrarResultado({ ok: false, error: "Primero debes iniciar sesión" });
+        return;
+      }
+
+      const titulo = document.getElementById("tituloCarta").value;
+      const contenido = document.getElementById("contenidoCarta").value;
+
+      const res = await fetch("/cartas", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer " + tokenGuardado
+        },
+        body: JSON.stringify({ titulo, contenido })
+      });
+
+      const data = await res.json();
+      mostrarResultado(data);
+
+      if (data.ok) {
+        document.getElementById("tituloCarta").value = "";
+        document.getElementById("contenidoCarta").value = "";
+        cargarCartas();
+      }
+    });
+
+    btnCargarCartas.addEventListener("click", cargarCartas);
+
+    async function cargarCartas() {
+      if (!tokenGuardado) {
+        mostrarResultado({ ok: false, error: "Primero debes iniciar sesión" });
+        return;
+      }
+
+      const res = await fetch("/cartas", {
+        headers: {
+          "Authorization": "Bearer " + tokenGuardado
+        }
+      });
+
+      const data = await res.json();
+      mostrarResultado(data);
+
+      listaCartas.innerHTML = "";
+
+      if (!data.ok) {
+        return;
+      }
+
+      if (!data.cartas || data.cartas.length === 0) {
+        listaCartas.innerHTML = "<p>No tienes cartas guardadas.</p>";
+        return;
+      }
+
+      data.cartas.forEach(carta => {
+        const div = document.createElement("div");
+        div.className = "carta";
+        div.innerHTML = `
+          <strong>ID:</strong> ${carta.id}<br>
+          <strong>Título:</strong> ${carta.titulo}<br>
+          <strong>Fecha:</strong> ${carta.fecha}
+        `;
+        listaCartas.appendChild(div);
+      });
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,2990 @@
+oot@DESKTOP-H61HI3I:~# cd /mnt/c/Users/abund/OneDrive/Escritorio/app1Doker
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# pwd
+/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# cat > app.py <<'EOF'
+> from http.server import BaseHTTPRequestHandler, HTTPServer
+> import json
+> import sqlite3
+> import secrets
+> import hashlib
+>
+> DB_FILE = "datos.db"
+> MAX_BODY_BYTES = 10240
+>
+> def hash_password(password):
+>     salt = secrets.token_hex(16)
+>     digest = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+>     return f"{salt}${digest}"
+>
+ificar_> def verificar_password(password, guardado):
+:
+     >     try:
+>         salt, digest = guardado.split("$", 1)
+>         nuevo = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+>         return secrets.compare_digest(nuevo, digest)
+>     except:
+>         return False
+>
+> def generar_identificacion():
+>     return secrets.token_hex(4).upper()
+>
+> def generar_token():
+>     return secrets.token_hex(32)
+>
+> def iniciar_bd():
+>     con = sqlite3.connect(DB_FILE)
+>     cur = con.cursor()
+>     cur.execute("""
+>         CREATE TABLE IF NOT EXISTS usuarios (
+>             id INTEGER PRIMARY KEY AUTOINCREMENT,
+>             nombre TEXT NOT NULL UNIQUE,
+>             password_hash TEXT NOT NULL,
+>             identificacion TEXT NOT NULL UNIQUE,
+>             token TEXT NOT NULL UNIQUE
+>         )
+>     """)
+>     con.commit()
+>     con.close()
+>
+> def obtener_conexion():
+>     con = sqlite3.connect(DB_FILE)
+>     con.row_factory = sqlite3.Row
+>     return con
+>
+> def token_desde_header(handler):
+>     auth = handler.headers.get("Authorization", "")
+>     if auth.startswith("Bearer "):
+>         return auth[7:].strip()
+>     return None
+>
+> def usuario_por_token(token):
+>     con = obtener_conexion()
+>     cur = con.cursor()
+>     cur.execute(
+>         "SELECT id, nombre, identificacion FROM usuarios WHERE token = ?",
+>         (token,)
+>     )
+>     fila = cur.fetchone()
+>     con.close()
+>     if fila:
+>         return {
+>             "id": fila["id"],
+>             "nombre": fila["nombre"],
+>             "identificacion": fila["identificacion"]
+>         }
+>     return None
+>
+> class MiServidor(BaseHTTPRequestHandler):
+>
+>     def responder(self, codigo, datos):
+>         cuerpo = json.dumps(datos, ensure_ascii=False).encode("utf-8")
+>         self.send_response(codigo)
+>         self.send_header("Content-Type", "application/json; charset=utf-8")
+>         self.send_header("Content-Length", str(len(cuerpo)))
+>         self.end_headers()
+>         self.wfile.write(cuerpo)
+>
+>     def leer_json(self):
+>         try:
+>             largo = int(self.headers.get("Content-Length", 0))
+>         except:
+>             largo = 0
+>
+>         if largo > MAX_BODY_BYTES:
+>             self.responder(413, {
+>                 "ok": False,
+>                 "error": "El contenido es demasiado grande"
+>             })
+>             return None
+>
+        >         try:
+>             contenido = self.rfile.read(largo).decode("utf-8")
+>             return json.loads(contenido)
+>         except:
+>             self.responder(400, {
+>                 "ok": False,
+>                 "error": "JSON no válido"
+>             })
+>             return None
+>
+>     def do_GET(self):
+>         if self.path == "/":
+>             self.responder(200, {
+>                 "ok": True,
+>                 "mensaje": "Servidor funcionando"
+>             })
+>             return
+>
+>         if self.path == "/usuarios":
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute("SELECT id, nombre, identificacion FROM usuarios ORDER BY id")
+>             filas = cur.fetchall()
+>             con.close()
+>
+>             usuarios = []
+>             for fila in filas:
+>                 usuarios.append({
+>                     "id": fila["id"],
+>                     "nombre": fila["nombre"],
+>                     "identificacion": fila["identificacion"]
+>                 })
+>
+>             self.responder(200, {
+>                 "ok": True,
+>                 "usuarios": usuarios
+>             })
+>             return
+>
+>         if self.path == "/perfil":
+>             token = token_desde_header(self)
+>             if not token:
+>                 self.responder(401, {
+        >                     "ok": False,
+>                     "error": "Token requerido"
+>                 })
+>                 return
+>
+>             usuario = usuario_por_token(token)
+>             if not usuario:
+>                 self.responder(401, {
+>                     "ok": False,
+>                     "error": "Token inválido"
+>                 })
+>                 return
+>
+>             self.responder(200, {
+>                 "ok": True,
+>                 "usuario": usuario
+>             })
+>             return
+>
+>         self.responder(404, {
+>             "ok": False,
+>             "error": "Ruta no encontrada"
+>         })
+>
+>     def do_POST(self):
+>         if self.path == "/registro":
+>             datos = self.leer_json()
+>             if datos is None:
+>                 return
+>
+      no>             nombre = str(datos.get("nombre", "")).strip()
+>             password = str(datos.get("password", "")).strip()
+>
+>             if not nombre or not password:
+>                 self.responder(400, {
+>                     "ok": False,
+>                     "error": "Faltan nombre o password"
+>                 })
+>                 return
+>
+       i>             if len(nombre) < 3:
+>                 self.responder(400, {
+>                     "ok": False,
+>                     "error": "El nombre debe tener al menos 3 caracteres"
+>                 })
+>                 return
+>
+>             if len(password) < 4:
+>                 self.responder(400, {
+>                     "ok": False,
+>                     "error": "La password debe tener al menos 4 caracteres"
+>                 })
+>                 return
+>
+>             password_hash = hash_password(password)
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>
+>             try:
+>                 while True:
+>                     identificacion = generar_identificacion()
+>                     token = generar_token()
+>                     try:
+>                         cur.execute(
+>                             "INSERT INTO usuarios (nombre, password_hash, identificacion, token) VALUES (?, ?, ?, ?)",>                             (nombre, password_hash, identificacion, token)
+>                         )
+>                         con.commit()
+>                         break
+>                     except sqlite3.IntegrityError as e:
+>                         texto_error = str(e).lower()
+>                         if "nombre" in texto_error:
+>                             con.close()
+>                             self.responder(409, {
+>                                 "ok": False,
+>                                 "error": "Ese nombre ya existe"
+>                             })
+>                             return
+>
+     con>                 con.close()
+>
+    self>                 self.responder(201, {
+>                     "ok": True,
+>                     "mensaje": "Usuario creado",
+>                     "identificacion": identificacion,
+>                     "token": token
+>                 })
+>                 return
+>
+>             except Exception as e:
+>                 con.close()
+        >                 self.responder(500, {
+>                     "ok": False,
+>                     "error": f"Error interno: {e}"
+>                 })
+>                 return
+>
+>         if self.path == "/login":
+>             datos = self.leer_json()
+>             if datos is None:
+>                 return
+>
+>             nombre = str(datos.get("nombre", "")).strip()
+>             password = str(datos.get("password", "")).strip()
+>
+>             if not nombre or not password:
+>                 self.responder(400, {
+>                     "ok": False,
+>                     "error": "Faltan nombre o password"
+>                 })
+>                 return
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "SELECT id, nombre, password_hash, identificacion, token FROM usuarios WHERE nombre = ?",
+>                 (nombre,)
+>             )
+>             fila = cur.fetchone()
+>             con.close()
+>
+>             if not fila or not verificar_password(password, fila["password_hash"]):
+>                 self.responder(401, {
+>                     "ok": False,
+>                     "error": "Credenciales incorrectas"
+>                 })
+>                 return
+>
+        >             self.responder(200, {
+>                 "ok": True,
+>                 "mensaje": "Login correcto",
+>                 "token": fila["token"],
+>                 "identificacion": fila["identificacion"]
+>             })
+>             return
+>
+>         self.responder(404, {
+>             "ok": False,
+>             "error": "Ruta no encontrada"
+>         })
+>
+> if __name__ == "__main__":
+>     iniciar_bd()
+>     servidor = HTTPServer(("0.0.0.0", 8000), MiServidor)
+>     print("Servidor escuchando en puerto 8000...")
+>     servidor.serve_forever()
+> EOF
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# cat app.py
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import sqlite3
+import secrets
+import hashlib
+
+DB_FILE = "datos.db"
+MAX_BODY_BYTES = 10240
+
+def hash_password(password):
+    salt = secrets.token_hex(16)
+    digest = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+    return f"{salt}${digest}"
+
+def verificar_password(password, guardado):
+    try:
+        salt, digest = guardado.split("$", 1)
+        nuevo = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+        return secrets.compare_digest(nuevo, digest)
+    except:
+        return False
+
+def generar_identificacion():
+    return secrets.token_hex(4).upper()
+
+def generar_token():
+    return secrets.token_hex(32)
+
+def iniciar_bd():
+    con = sqlite3.connect(DB_FILE)
+    cur = con.cursor()
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS usuarios (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            nombre TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            identificacion TEXT NOT NULL UNIQUE,
+            token TEXT NOT NULL UNIQUE
+        )
+    """)
+    con.commit()
+    con.close()
+
+def obtener_conexion():
+    con = sqlite3.connect(DB_FILE)
+    con.row_factory = sqlite3.Row
+    return con
+
+def token_desde_header(handler):
+    auth = handler.headers.get("Authorization", "")
+    if auth.startswith("Bearer "):
+        return auth[7:].strip()
+    return None
+
+def usuario_por_token(token):
+    con = obtener_conexion()
+    cur = con.cursor()
+    cur.execute(
+        "SELECT id, nombre, identificacion FROM usuarios WHERE token = ?",
+        (token,)
+    )
+    fila = cur.fetchone()
+    con.close()
+    if fila:
+        return {
+            "id": fila["id"],
+            "nombre": fila["nombre"],
+            "identificacion": fila["identificacion"]
+        }
+    return None
+
+class MiServidor(BaseHTTPRequestHandler):
+
+    def responder(self, codigo, datos):
+        cuerpo = json.dumps(datos, ensure_ascii=False).encode("utf-8")
+        self.send_response(codigo)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.end_headers()
+        self.wfile.write(cuerpo)
+
+    def leer_json(self):
+        try:
+            largo = int(self.headers.get("Content-Length", 0))
+        except:
+            largo = 0
+
+        if largo > MAX_BODY_BYTES:
+            self.responder(413, {
+                "ok": False,
+                "error": "El contenido es demasiado grande"
+            })
+            return None
+
+        try:
+            contenido = self.rfile.read(largo).decode("utf-8")
+            return json.loads(contenido)
+        except:
+            self.responder(400, {
+                "ok": False,
+                "error": "JSON no válido"
+            })
+            return None
+
+    def do_GET(self):
+        if self.path == "/":
+            self.responder(200, {
+                "ok": True,
+                "mensaje": "Servidor funcionando"
+            })
+            return
+
+        if self.path == "/usuarios":
+            con = obtener_conexion()
+            cur = con.cursor()
+            cur.execute("SELECT id, nombre, identificacion FROM usuarios ORDER BY id")
+            filas = cur.fetchall()
+            con.close()
+
+            usuarios = []
+            for fila in filas:
+                usuarios.append({
+                    "id": fila["id"],
+                    "nombre": fila["nombre"],
+                    "identificacion": fila["identificacion"]
+                })
+
+            self.responder(200, {
+                "ok": True,
+                "usuarios": usuarios
+            })
+            return
+
+        if self.path == "/perfil":
+            token = token_desde_header(self)
+            if not token:
+                self.responder(401, {
+                    "ok": False,
+                    "error": "Token requerido"
+                })
+                return
+
+            usuario = usuario_por_token(token)
+            if not usuario:
+                self.responder(401, {
+                    "ok": False,
+                    "error": "Token inválido"
+                })
+                return
+
+            self.responder(200, {
+                "ok": True,
+                "usuario": usuario
+            })
+            return
+
+        self.responder(404, {
+            "ok": False,
+            "error": "Ruta no encontrada"
+        })
+
+    def do_POST(self):
+        if self.path == "/registro":
+            datos = self.leer_json()
+            if datos is None:
+                return
+
+            nombre = str(datos.get("nombre", "")).strip()
+            password = str(datos.get("password", "")).strip()
+
+            if not nombre or not password:
+                self.responder(400, {
+                    "ok": False,
+                    "error": "Faltan nombre o password"
+                })
+                return
+
+            if len(nombre) < 3:
+                self.responder(400, {
+                    "ok": False,
+                    "error": "El nombre debe tener al menos 3 caracteres"
+                })
+                return
+
+            if len(password) < 4:
+                self.responder(400, {
+                    "ok": False,
+                    "error": "La password debe tener al menos 4 caracteres"
+                })
+                return
+
+            password_hash = hash_password(password)
+
+            con = obtener_conexion()
+            cur = con.cursor()
+
+            try:
+                while True:
+                    identificacion = generar_identificacion()
+                    token = generar_token()
+                    try:
+                        cur.execute(
+                            "INSERT INTO usuarios (nombre, password_hash, identificacion, token) VALUES (?, ?, ?, ?)",
+                            (nombre, password_hash, identificacion, token)
+                        )
+                        con.commit()
+                        break
+                    except sqlite3.IntegrityError as e:
+                        texto_error = str(e).lower()
+                        if "nombre" in texto_error:
+                            con.close()
+                            self.responder(409, {
+                                "ok": False,
+                                "error": "Ese nombre ya existe"
+                            })
+                            return
+
+                con.close()
+
+                self.responder(201, {
+                    "ok": True,
+                    "mensaje": "Usuario creado",
+                    "identificacion": identificacion,
+                    "token": token
+                })
+                return
+
+            except Exception as e:
+                con.close()
+                self.responder(500, {
+                    "ok": False,
+                    "error": f"Error interno: {e}"
+                })
+                return
+
+        if self.path == "/login":
+            datos = self.leer_json()
+            if datos is None:
+                return
+
+            nombre = str(datos.get("nombre", "")).strip()
+            password = str(datos.get("password", "")).strip()
+
+            if not nombre or not password:
+                self.responder(400, {
+                    "ok": False,
+                    "error": "Faltan nombre o password"
+                })
+                return
+
+            con = obtener_conexion()
+            cur = con.cursor()
+            cur.execute(
+                "SELECT id, nombre, password_hash, identificacion, token FROM usuarios WHERE nombre = ?",
+                (nombre,)
+            )
+            fila = cur.fetchone()
+            con.close()
+
+            if not fila or not verificar_password(password, fila["password_hash"]):
+                self.responder(401, {
+                    "ok": False,
+                    "error": "Credenciales incorrectas"
+                })
+                return
+
+            self.responder(200, {
+                "ok": True,
+                "mensaje": "Login correcto",
+                "token": fila["token"],
+                "identificacion": fila["identificacion"]
+            })
+            return
+
+        self.responder(404, {
+            "ok": False,
+            "error": "Ruta no encontrada"
+        })
+
+if __name__ == "__main__":
+    iniciar_bd()
+    servidor = HTTPServer(("0.0.0.0", 8000), MiServidor)
+    print("Servidor escuchando en puerto 8000...")
+    servidor.serve_forever()
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# cat > Dockerfile <<'EOF'
+> FROM python:3.12-slim
+>
+> WORKDIR /app
+>
+> COPY app.py /app/app.py
+>
+> EXPOSE 8000
+>
+> CMD ["python", "app.py"]
+> EOF
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# cat Dockerfile
+FROM python:3.12-slim
+
+WORKDIR /app
+
+COPY app.py /app/app.py
+
+EXPOSE 8000
+
+CMD ["python", "app.py"]
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker build --no-cache -t mi-api .
+[+] Building 1.9s (8/8) FINISHED                                                                         docker:default
+ => [internal] load build definition from Dockerfile                                                               0.0s
+ => => transferring dockerfile: 137B                                                                               0.0s
+ => [internal] load metadata for docker.io/library/python:3.12-slim                                                1.4s
+ => [internal] load .dockerignore                                                                                  0.0s
+ => => transferring context: 2B                                                                                    0.0s
+ => [1/3] FROM docker.io/library/python:3.12-slim@sha256:ccc7089399c8bb65dd1fb3ed6d55efa538a3f5e7fca3f5988ac3b5b8  0.0s
+ => => resolve docker.io/library/python:3.12-slim@sha256:ccc7089399c8bb65dd1fb3ed6d55efa538a3f5e7fca3f5988ac3b5b8  0.0s
+ => [internal] load build context                                                                                  0.0s
+ => => transferring context: 8.48kB                                                                                0.0s
+ => CACHED [2/3] WORKDIR /app                                                                                      0.0s
+ => [3/3] COPY app.py /app/app.py                                                                                  0.0s
+ => exporting to image                                                                                             0.2s
+ => => exporting layers                                                                                            0.1s
+ => => exporting manifest sha256:6160fa4a1ae8026bcda2734f35554b12ea6f6e1c2e5a67e0d787154cb3d2db50                  0.0s
+ => => exporting config sha256:ec637fec32170b0846f7fdb674f322aff366fb859e81ca3920d09350a14cd028                    0.0s
+ => => exporting attestation manifest sha256:d625d34436b336df03e16ce1a8b60afc37f10e1180c0e1d865e94e49f9ab9e78      0.0s
+ => => exporting manifest list sha256:7030d0d23bcd597ddf9da616a68388878ea261d50a2bfd34231478739b2bbaa7             0.0s
+ => => naming to docker.io/library/mi-api:latest                                                                   0.0s
+ => => unpacking to docker.io/library/mi-api:latest                                                                0.0s
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# cat Dockerfile
+FROM python:3.12-slim
+
+WORKDIR /app
+
+COPY app.py /app/app.py
+
+EXPOSE 8000
+
+CMD ["python", "app.py"]
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker build --no-cache -t mi-api .
+[+] Building 1.0s (8/8) FINISHED                                                                         docker:default
+ => [internal] load build definition from Dockerfile                                                               0.0s
+ => => transferring dockerfile: 137B                                                                               0.0s
+ => [internal] load metadata for docker.io/library/python:3.12-slim                                                0.6s
+ => [internal] load .dockerignore                                                                                  0.0s
+ => => transferring context: 2B                                                                                    0.0s
+ => [1/3] FROM docker.io/library/python:3.12-slim@sha256:ccc7089399c8bb65dd1fb3ed6d55efa538a3f5e7fca3f5988ac3b5b8  0.0s
+ => => resolve docker.io/library/python:3.12-slim@sha256:ccc7089399c8bb65dd1fb3ed6d55efa538a3f5e7fca3f5988ac3b5b8  0.0s
+ => [internal] load build context                                                                                  0.0s
+ => => transferring context: 28B                                                                                   0.0s
+ => CACHED [2/3] WORKDIR /app                                                                                      0.0s
+ => [3/3] COPY app.py /app/app.py                                                                                  0.0s
+ => exporting to image                                                                                             0.2s
+ => => exporting layers                                                                                            0.1s
+ => => exporting manifest sha256:3fdb249e156aabf3ddafcc5d564fe0de8de47b979eea47a28c68306083bb27eb                  0.0s
+ => => exporting config sha256:adacfafd3c3f6e6fcc4c2d6579f1619d4aff490c87d9c636df71aaef128e5eb8                    0.0s
+ => => exporting attestation manifest sha256:821b3eede980e26c2de3914ec14b7cd186388708ae4ce4df7fd3f03ba38f61a2      0.0s
+ => => exporting manifest list sha256:de4c0dc0d43f797524749459c3ec1aa03d7a3f9a4927901d788be2c84db5992b             0.0s
+ => => naming to docker.io/library/mi-api:latest                                                                   0.0s
+ => => unpacking to docker.io/library/mi-api:latest                                                                0.0s
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker stop mi-api-contenedor
+cker rm mi-api-contenedor
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker rm mi-api-contenedor
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker run -d -p 8000:8000 --name mi-api-contenedor mi-api
+6056461811e001916539e8b6e4d95517e91a430246f3994f99d7dd420927d808
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000
+{"ok": true, "mensaje": "Servidor funcionando"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl -X POST http://localhost:8000/registro -H "Content-Type: application/json" -d "{\"nombre\":\"juan\",\"password\":\"1234\"}"
+{"ok": true, "mensaje": "Usuario creado", "identificacion": "EB7122C2", "token": "acb9fbfa61d5f40d4ad5f783c1f29063c0b11d694b2f73d4818560506e586611"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl -X POST http://localhost:8000/login -H "Content-Type: application/json" -d "{\"nombre\":\"juan\",\"password\":\"1234\"}"
+{"ok": true, "mensaje": "Login correcto", "token": "acb9fbfa61d5f40d4ad5f783c1f29063c0b11d694b2f73d4818560506e586611", "identificacion": "EB7122C2"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000
+OST http://localhost:8000/registro -H "Content-Type: application/json" -d "{\"nombre\":\"juan\",\"password\":\"1234\"}"{"ok": true, "mensaje": "Servidor funcionando"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl -X POST http://localhost:8000/registro -H "Content-Type: application/json" -d "{\"nombre\":\"juan\",\"password\":\"1234\"}"
+{"ok": false, "error": "Ese nombre ya existe"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/perfil -H "Authorization: Bearer acb9fbfa61d5f40d4ad5f783c1f29063c0b11d694b2f73d4818560506e586611"
+{"ok": true, "usuario": {"id": 1, "nombre": "juan", "identificacion": "EB7122C2"}}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# cat > app.py <<'EOF'
+> from http.server import BaseHTTPRequestHandler, HTTPServer
+> import json
+> import sqlite3
+> import secrets
+> import hashlib
+> from datetime import datetime
+>
+> DB_FILE = "datos.db"
+> MAX_BODY_BYTES = 10240
+password>
+> def hash_password(password):
+>     salt = secrets.token_hex(16)
+>     digest = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+>     return f"{salt}${digest}"
+>
+> def verificar_password(password, guardado):
+>     try:
+>         salt, digest = guardado.split("$", 1)
+>         nuevo = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+>         return secrets.compare_digest(nuevo, digest)
+>     except:
+>         return False
+>
+> def generar_identificacion():
+>     return secrets.token_hex(4).upper()
+>
+> def generar_token():
+>     return secrets.token_hex(32)
+>
+ef inici> def iniciar_bd():
+>     con = sqlite3.connect(DB_FILE)
+>     cur = con.cursor()
+>
+ur.execu>     cur.execute("""
+>         CREATE TABLE IF NOT EXISTS usuarios (
+>             id INTEGER PRIMARY KEY AUTOINCREMENT,
+>             nombre TEXT NOT NULL UNIQUE,
+>             password_hash TEXT NOT NULL,
+>             identificacion TEXT NOT NULL UNIQUE,
+>             token TEXT NOT NULL UNIQUE
+>         )
+>     """)
+>
+>     cur.execute("""
+>         CREATE TABLE IF NOT EXISTS cartas (
+>             id INTEGER PRIMARY KEY AUTOINCREMENT,
+>             usuario_id INTEGER NOT NULL,
+>             titulo TEXT NOT NULL,
+>             contenido TEXT NOT NULL,
+>             fecha TEXT NOT NULL,
+>             FOREIGN KEY (usuario_id) REFERENCES usuarios(id)
+>         )
+>     """)
+>
+ con.com>     con.commit()
+>     con.close()
+>
+conexion> def obtener_conexion():
+>     con = sqlite3.connect(DB_FILE)
+>     con.row_factory = sqlite3.Row
+>     return con
+>
+> def token_desde_header(handler):
+>     auth = handler.headers.get("Authorization", "")
+>     if auth.startswith("Bearer "):
+>         return auth[7:].strip()
+>     return None
+>
+> def usuario_por_token(token):
+>     con = obtener_conexion()
+>     cur = con.cursor()
+>     cur.execute(
+>         "SELECT id, nombre, identificacion FROM usuarios WHERE token = ?",
+>         (token,)
+>     )
+>     fila = cur.fetchone()
+>     con.close()
+>
+>     if fila:
+>         return {
+>             "id": fila["id"],
+>             "nombre": fila["nombre"],
+>             "identificacion": fila["identificacion"]
+>         }
+>     return None
+>
+> class MiServidor(BaseHTTPRequestHandler):
+>
+>     def responder(self, codigo, datos):
+>         cuerpo = json.dumps(datos, ensure_ascii=False).encode("utf-8")
+>         self.send_response(codigo)
+>         self.send_header("Content-Type", "application/json; charset=utf-8")
+>         self.send_header("Content-Length", str(len(cuerpo)))
+>         self.end_headers()
+>         self.wfile.write(cuerpo)
+>
+>     def leer_json(self):
+>         try:
+>             largo = int(self.headers.get("Content-Length", 0))
+>         except:
+>             largo = 0
+>
+>         if largo > MAX_BODY_BYTES:
+>             self.responder(413, {
+>                 "ok": False,
+>                 "error": "El contenido es demasiado grande"
+>             })
+>             return None
+>
+>         try:
+>             contenido = self.rfile.read(largo).decode("utf-8")
+>             return json.loads(contenido)
+>         except:
+>             self.responder(400, {
+>                 "ok": False,
+>                 "error": "JSON no válido"
+>             })
+>             return None
+>
+>     def usuario_autenticado(self):
+>         token = token_desde_header(self)
+>         if not token:
+>             self.responder(401, {
+>                 "ok": False,
+>                 "error": "Token requerido"
+>             })
+>             return None
+>
+>         usuario = usuario_por_token(token)
+>         if not usuario:
+>             self.responder(401, {
+>                 "ok": False,
+>                 "error": "Token inválido"
+>             })
+>             return None
+>
+>         return usuario
+>
+>     def do_GET(self):
+>         if self.path == "/":
+>             self.responder(200, {
+>                 "ok": True,
+>                 "mensaje": "Servidor funcionando"
+)
+    >             })
+>             return
+>
+>         if self.path == "/usuarios":
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute("SELECT id, nombre, identificacion FROM usuarios ORDER BY id")
+>             filas = cur.fetchall()
+>             con.close()
+>
+>             usuarios = []
+>             for fila in filas:
+>                 usuarios.append({
+>                     "id": fila["id"],
+>                     "nombre": fila["nombre"],
+>                     "identificacion": fila["identificacion"]
+>                 })
+>
+>             self.responder(200, {
+>                 "ok": True,
+>                 "usuarios": usuarios
+>             })
+>             return
+>
+>         if self.path == "/perfil":
+>             usuario = self.usuario_autenticado()
+>             if not usuario:
+>                 return
+>
+>             self.responder(200, {
+>                 "ok": True,
+>                 "usuario": usuario
+>             })
+>             return
+>
+>         if self.path == "/cartas":
+>             usuario = self.usuario_autenticado()
+ not usu>             if not usuario:
+>                 return
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "SELECT id, titulo, fecha FROM cartas WHERE usuario_id = ? ORDER BY id DESC",
+>                 (usuario["id"],)
+>             )
+>             filas = cur.fetchall()
+>             con.close()
+>
+>             cartas = []
+>             for fila in filas:
+>                 cartas.append({
+>                     "id": fila["id"],
+>                     "titulo": fila["titulo"],
+>                     "fecha": fila["fecha"]
+>                 })
+>
+>             self.responder(200, {
+>                 "ok": True,
+>                 "cartas": cartas
+>             })
+>             return
+>
+>         if self.path.startswith("/cartas/"):
+>             usuario = self.usuario_autenticado()
+>             if not usuario:
+>                 return
+>
+>             partes = self.path.split("/")
+>             if len(partes) != 3 or not partes[2].isdigit():
+>                 self.responder(400, {
+>                     "ok": False,
+>                     "error": "Id de carta no válido"
+>                 })
+>                 return
+>
+>             carta_id = int(partes[2])
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "SELECT id, titulo, contenido, fecha FROM cartas WHERE id = ? AND usuario_id = ?",
+>                 (carta_id, usuario["id"])
+>             )
+>             fila = cur.fetchone()
+>             con.close()
+>
+>             if not fila:
+>                 self.responder(404, {
+>                     "ok": False,
+>                     "error": "Carta no encontrada"
+>                 })
+>                 return
+>
+>             self.responder(200, {
+>                 "ok": True,
+>                 "carta": {
+>                     "id": fila["id"],
+>                     "titulo": fila["titulo"],
+>                     "contenido": fila["contenido"],
+>                     "fecha": fila["fecha"]
+>                 }
+>             })
+>             return
+>
+>         self.responder(404, {
+>             "ok": False,
+>             "error": "Ruta no encontrada"
+>         })
+>
+ef do_P>     def do_POST(self):
+>         if self.path == "/registro":
+>             datos = self.leer_json()
+>             if datos is None:
+>                 return
+>
+>             nombre = str(datos.get("nombre", "")).strip()
+        >             password = str(datos.get("password", "")).strip()
+>
+>             if not nombre or not password:
+>                 self.responder(400, {
+>                     "ok": False,
+>                     "error": "Faltan nombre o password"
+>                 })
+>                 return
+>
+>             if len(nombre) < 3:
+>                 self.responder(400, {
+>                     "ok": False,
+>                     "error": "El nombre debe tener al menos 3 caracteres"
+>                 })
+>                 return
+>
+>             if len(password) < 4:
+>                 self.responder(400, {
+>                     "ok": False,
+>                     "error": "La password debe tener al menos 4 caracteres"
+>                 })
+>                 return
+>
+>             password_hash = hash_password(password)
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>
+  try:
+>             try:
+>                 while True:
+>                     identificacion = generar_identificacion()
+>                     token = generar_token()
+>                     try:
+>                         cur.execute(
+>                             "INSERT INTO usuarios (nombre, password_hash, identificacion, token) VALUES (?, ?, ?, ?)",>                             (nombre, password_hash, identificacion, token)
+>                         )
+>                         con.commit()
+>                         break
+>                     except sqlite3.IntegrityError as e:
+>                         texto_error = str(e).lower()
+>                         if "nombre" in texto_error:
+>                             con.close()
+>                             self.responder(409, {
+>                                 "ok": False,
+>                                 "error": "Ese nombre ya existe"
+>                             })
+>                             return
+>
+>                 con.close()
+>
+        >                 self.responder(201, {
+>                     "ok": True,
+>                     "mensaje": "Usuario creado",
+>                     "identificacion": identificacion,
+>                     "token": token
+>                 })
+>                 return
+>
+>             except Exception as e:
+>                 con.close()
+>                 self.responder(500, {
+>                     "ok": False,
+>                     "error": f"Error interno: {e}"
+>                 })
+>                 return
+>
+>         if self.path == "/login":
+>             datos = self.leer_json()
+>             if datos is None:
+>                 return
+>
+>             nombre = str(datos.get("nombre", "")).strip()
+>             password = str(datos.get("password", "")).strip()
+>
+        >             if not nombre or not password:
+>                 self.responder(400, {
+>                     "ok": False,
+>                     "error": "Faltan nombre o password"
+>                 })
+>                 return
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "SELECT id, nombre, password_hash, identificacion, token FROM usuarios WHERE nombre = ?",
+>                 (nombre,)
+>             )
+>             fila = cur.fetchone()
+>             con.close()
+>
+>             if not fila or not verificar_password(password, fila["password_hash"]):
+>                 self.responder(401, {
+>                     "ok": False,
+>                     "error": "Credenciales incorrectas"
+>                 })
+>                 return
+>
+>             self.responder(200, {
+>                 "ok": True,
+>                 "mensaje": "Login correcto",
+>                 "token": fila["token"],
+>                 "identificacion": fila["identificacion"]
+>             })
+>             return
+>
+ self.pa>         if self.path == "/cartas":
+>             usuario = self.usuario_autenticado()
+>             if not usuario:
+>                 return
+>
+>             datos = self.leer_json()
+>             if datos is None:
+>                 return
+>
+>             titulo = str(datos.get("titulo", "")).strip()
+>             contenido = str(datos.get("contenido", "")).strip()
+>
+>             if not titulo or not contenido:
+>                 self.responder(400, {
+>                     "ok": False,
+>                     "error": "Faltan titulo o contenido"
+>                 })
+>                 return
+>
+>             fecha = datetime.now().isoformat()
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "INSERT INTO cartas (usuario_id, titulo, contenido, fecha) VALUES (?, ?, ?, ?)",
+        >                 (usuario["id"], titulo, contenido, fecha)
+>             )
+>             carta_id = cur.lastrowid
+>             con.commit()
+>             con.close()
+>
+>             self.responder(201, {
+>                 "ok": True,
+>                 "mensaje": "Carta guardada",
+>                 "carta": {
+>                     "id": carta_id,
+>                     "titulo": titulo,
+>                     "fecha": fecha
+>                 }
+>             })
+>             return
+>
+>         self.responder(404, {
+>             "ok": False,
+>             "error": "Ruta no encontrada"
+>         })
+>
+> if __name__ == "__main__":
+>     iniciar_bd()
+>     servidor = HTTPServer(("0.0.0.0", 8000), MiServidor)
+>     print("Servidor escuchando en puerto 8000...")
+>     servidor.serve_forever()
+> EOF
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker build --no-cache -t mi-api .
+[+] Building 1.4s (8/8) FINISHED                                                                         docker:default
+ => [internal] load build definition from Dockerfile                                                               0.0s
+ => => transferring dockerfile: 137B                                                                               0.0s
+ => [internal] load metadata for docker.io/library/python:3.12-slim                                                1.0s
+ => [internal] load .dockerignore                                                                                  0.0s
+ => => transferring context: 2B                                                                                    0.0s
+ => [1/3] FROM docker.io/library/python:3.12-slim@sha256:ccc7089399c8bb65dd1fb3ed6d55efa538a3f5e7fca3f5988ac3b5b8  0.0s
+ => => resolve docker.io/library/python:3.12-slim@sha256:ccc7089399c8bb65dd1fb3ed6d55efa538a3f5e7fca3f5988ac3b5b8  0.0s
+ => [internal] load build context                                                                                  0.0s
+ => => transferring context: 12.29kB                                                                               0.0s
+ => CACHED [2/3] WORKDIR /app                                                                                      0.0s
+ => [3/3] COPY app.py /app/app.py                                                                                  0.0s
+ => exporting to image                                                                                             0.2s
+ => => exporting layers                                                                                            0.1s
+ => => exporting manifest sha256:fe7534a28d245ec10268cabd421823e73ad20cc56a0efe9a8dfe36f656d107a8                  0.0s
+ => => exporting config sha256:af1a7f9c7b21c59dfa6c60825d995267b01401d6d9a9045163f89d39f8ccac31                    0.0s
+ => => exporting attestation manifest sha256:6acf03e7c8ca1d27c96a15125578dbe4fcbf761ef21761cba626d688dd28adcf      0.0s
+ => => exporting manifest list sha256:422f2577c4d933932d37ab3fba3dac418dbdfb6a571d729185a550c1d09347c2             0.0s
+ => => naming to docker.io/library/mi-api:latest                                                                   0.0s
+ => => unpacking to docker.io/library/mi-api:latest                                                                0.0s
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker stop mi-api-contenedor
+cker rm mi-api-contenedor
+docker run -d -p 8000:8000 --name mi-api-contenedor mi-api
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker rm mi-api-contenedor
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker run -d -p 8000:8000 --name mi-api-contenedor mi-api
+947fdd92c5b6cce9998704a19088b5f992c2215297b20a9e12815a6f01eb6ab1
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker stop mi-api-contenedor
+cker rm mi-api-contenedor
+docker run -d -p 8000:8000 --name mi-api-contenedor mi-api
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker rm mi-api-contenedor
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker run -d -p 8000:8000 --name mi-api-contenedor mi-api
+f606cbfa4c66961791880e648ab2477a8d74a1735a09294453adb99c2cfaaab3
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl -X POST http://localhost:8000/cartas -H "Content-Type: application/json" -H "Authorization: Bearer acb9fbfa61d5f40d4ad5f783c1f29063c0b11d694b2f73d4818560506e586611" -d "{\"titulo\":\"Mi primera carta\",\"contenido\":\"Hola, esta es una carta guardada en el sistema.\"}"
+{"ok": false, "error": "Token inválido"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/cartas -H "Authorization: Bearer acb9fbfa61d5f40d4ad5f783c1f29063c0b11d694b2f73d4818560506e586611"
+{"ok": false, "error": "Token inválido"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/cartas/1 -H "Authorization: Bearer acb9fbfa61d5f40d4ad5f783c1f29063c0b11d694b2f73d4818560506e586611"
+{"ok": false, "error": "Token inválido"}root@DESKTOP-H61HI3I:/mnt/c/Usecurl http://localhost:8000/cartas/1 -H "Authorization: Bearer acb9fbfa61d5f40d4ad5f783c1f29063c0b11d694b2f73d4818560506e586611"
+{"ok": false, "error": "Token inválido"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl -X POST http://localhost:8000/cartas -H "Content-Type: application/json" -H "Authorization: Bearer TOKEN_NUEVO" -d "{\"titulo\":\"Mi primera carta\",\"contenido\":\"Hola, esta es una carta guardada en el sistema.\"}"
+{"ok": false, "error": "Token inválido"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/cartas -H "Authorization: Bearer TOKEN_NUEVO"
+{"ok": false, "error": "Token inválido"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/cartas/1 -H "Authorization: Bearer TOKEN_NUEVO"
+{"ok": false, "error": "Token inválido"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl -X POST http://localhost:8000/registro -H "Content-Type: application/json" -d "{\"nombre\":\"juan\",\"password\":\"1234\"}"
+{"ok": true, "mensaje": "Usuario creado", "identificacion": "8433230A", "token": "99428e7dce5c93a5f510b27d77591fe8a2dc7340c444c5f214066f6002587927"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl -X POST http://localhost:8000/cartas -H "Content-Type: application/json" -H "Authorization: Bearer 99428e7dce5c93a5f510b27d77591fe8a2dc7340c444c5f214066f6002587927" -d "{\"titulo\":\"Mi primera carta\",\"contenido\":\"Hola, esta es una carta guardada en el sistema.\"}"
+{"ok": true, "mensaje": "Carta guardada", "carta": {"id": 1, "titulo": "Mi primera carta", "fecha": "2026-03-08T01:34:36.367156"}}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/cartas -H "Authorization: Bearer 99428e7dce5c93a5f510b27d77591fe8a2dc7340c444c5f214066f6002587927"
+{"ok": true, "cartas": [{"id": 1, "titulo": "Mi primera carta", "fecha": "2026-03-08T01:34:36.367156"}]}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/cartas/1 -H "Authorization: Bearer 99428e7dce5c93a5f510b27d77591fe8a2dc7340c444c5f214066f6002587927"
+{"ok": true, "carta": {"id": 1, "titulo": "Mi primera carta", "contenido": "Hola, esta es una carta guardada en el sistema.", "fecha": "2026-03-08T01:34:36.367156"}}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# 99428e7dce5c93a5f510b27d77591fe8a2dc7340c444c5f214066f6002587927
+99428e7dce5c93a5f510b27d77591fe8a2dc7340c444c5f214066f6002587927: command not found
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/cartas -H "Authorization: Bearer TU_TOKEN"
+{"ok": false, "error": "Token inválido"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# /mnt/c/Users/abund/OneDrive/Escritorio/app1Doker/datos.db
+-bash: /mnt/c/Users/abund/OneDrive/Escritorio/app1Doker/datos.db: No such file or directory
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/cartas -H "Authorization: Bearer 99428e7dce5c93a5f510b27d77591fe8a2dc7340c444c5f214066f6002587927"
+{"ok": true, "cartas": [{"id": 1, "titulo": "Mi primera carta", "fecha": "2026-03-08T01:34:36.367156"}]}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker stop mi-api-contenedor
+cker rm mi-api-contenedormi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker rm mi-api-contenedor
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker run -d -p 8000:8000 -v "$(pwd):/app" --name mi-api-contenedor mi-api
+7f9f7f0086bb6856ad70efb3405ff97b1f51f099f8b7bbe759923c5506c7b17c
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# ls -l
+total 40
+-rwxrwxrwx 1 root root   100 Mar  7 20:19 Dockerfile
+-rwxrwxrwx 1 root root 12256 Mar  7 20:28 app.py
+-rwxrwxrwx 1 root root 28672 Mar  7 20:38 datos.db
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl -X POST http://localhost:8000/registro -H "Content-Type: application/json" -d "{\"nombre\":\"juan\",\"password\":\"1234\"}"
+{"ok": true, "mensaje": "Usuario creado", "identificacion": "2D9F470F", "token": "38d5238b41165d379ea966d3c3805644e25d59aeed2b873ff83510c1c4844675"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/cartas -H "Authorization: Bearer TOKEN_REAL"
+{"ok": false, "error": "Token inválido"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker run -d -p 8000:8000 -v "$(pwd):/app" --name mi-api-contenedor mi-api
+docker: Error response from daemon: Conflict. The container name "/mi-api-contenedor" is already in use by container "7f9f7f0086bb6856ad70efb3405ff97b1f51f099f8b7bbe759923c5506c7b17c". You have to remove (or rename) that container to be able to reuse that name.
+
+Run 'docker run --help' for more information
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# ls -l
+total 40
+-rwxrwxrwx 1 root root   100 Mar  7 20:19 Dockerfile
+-rwxrwxrwx 1 root root 12256 Mar  7 20:28 app.py
+-rwxrwxrwx 1 root root 28672 Mar  7 20:38 datos.db
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/cartas -H "Authorization: Bearer 38d5238b41165d379ea966d3c3805644e25d59aeed2b873ff83510c1c4844675"
+{"ok": true, "cartas": []}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl -X POST http://localhost:8000/cartas -H "Content-Type: application/json" -H "Authorization: Bearer 38d5238b41165d379ea966d3c3805644e25d75" -d "{\"titulo\":\"Segunda carta\",\"contenido\":\"Esta carta ya queda guardada en datos.db fuera del contenedor.\"}"
+{"ok": true, "mensaje": "Carta guardada", "carta": {"id": 1, "titulo": "Segunda carta", "fecha": "2026-03-08T01:40:16.133540"}}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/cartas -H "Authorization: Bearer 38d5238b41165d379ea966d3c3805644e25d59aeed2b873ff83510c1c4844675"
+{"ok": true, "cartas": [{"id": 1, "titulo": "Segunda carta", "fecha": "2026-03-08T01:40:16.133540"}]}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# POST /registro
+Command 'POST' not found, but can be installed with:
+apt install libwww-perl
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# DELETE /cartas/1
+DELETE: command not found
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# DELETE /cartas/1
+DELETE: command not found
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# cat > index.html <<'EOF'
+> <!DOCTYPE html>
+> <html lang="es">
+> <head>
+>   <meta charset="UTF-8">
+>   <title>Mi web de cartas</title>
+> </head>
+> <body>
+>   <h1>Mi web de cartas</h1>
+>   <p>Servidor web funcionando</p>
+>
+>   <h2>Registro</h2>
+>   <form id="registroForm">
+>     <input type="text" id="nombre" placeholder="Nombre" required>
+>     <input type="password" id="password" placeholder="Password" required>
+>     <button type="submit">Crear cuenta</button>
+>   </form>
+>
+>   <pre id="resultado"></pre>
+>
+>   <script>
+>     const form = document.getElementById("registroForm");
+>     const resultado = document.getElementById("resultado");
+>
+>     form.addEventListener("submit", async function(e) {
+>       e.preventDefault();
+>
+>       const nombre = document.getElementById("nombre").value;
+>       const password = document.getElementById("password").value;
+onst res>
+>       const res = await fetch("/registro", {
+>         method: "POST",
+>         headers: {
+>           "Content-Type": "application/json"
+>         },
+>         body: JSON.stringify({ nombre, password })
+>       });
+>
+     con>       const data = await res.json();
+>       resultado.textContent = JSON.stringify(data, null, 2);
+>     });
+>   </script>
+> </body>
+> </html>
+> EOF
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# cat > app.py <<'EOF'
+> from http.server import BaseHTTPRequestHandler, HTTPServer
+> import json
+> import sqlite3
+> import secrets
+> import hashlib
+> from datetime import datetime
+>
+> DB_FILE = "datos.db"
+> MAX_BODY_BYTES = 10240
+>
+> def hash_password(password):
+>     salt = secrets.token_hex(16)
+>     digest = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+>     return f"{salt}${digest}"
+>
+> def verificar_password(password, guardado):
+>     try:
+>         salt, digest = guardado.split("$", 1)
+>         nuevo = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+>         return secrets.compare_digest(nuevo, digest)
+>     except:
+>         return False
+>
+> def generar_identificacion():
+>     return secrets.token_hex(4).upper()
+>
+> def generar_token():
+>     return secrets.token_hex(32)
+>
+> def iniciar_bd():
+>     con = sqlite3.connect(DB_FILE)
+>     cur = con.cursor()
+>
+>     cur.execute("""
+>         CREATE TABLE IF NOT EXISTS usuarios (
+>             id INTEGER PRIMARY KEY AUTOINCREMENT,
+>             nombre TEXT NOT NULL UNIQUE,
+>             password_hash TEXT NOT NULL,
+>             identificacion TEXT NOT NULL UNIQUE,
+>             token TEXT NOT NULL UNIQUE
+>         )
+>     """)
+>
+>     cur.execute("""
+>         CREATE TABLE IF NOT EXISTS cartas (
+>             id INTEGER PRIMARY KEY AUTOINCREMENT,
+>             usuario_id INTEGER NOT NULL,
+        >             titulo TEXT NOT NULL,
+      co>             contenido TEXT NOT NULL,
+      fe>             fecha TEXT NOT NULL,
+>             FOREIGN KEY (usuario_id) REFERENCES usuarios(id)
+>         )
+>     """)
+>
+ con.com>     con.commit()
+>     con.close()
+>
+> def obtener_conexion():
+>     con = sqlite3.connect(DB_FILE)
+>     con.row_factory = sqlite3.Row
+>     return con
+>
+> def token_desde_header(handler):
+>     auth = handler.headers.get("Authorization", "")
+>     if auth.startswith("Bearer "):
+>         return auth[7:].strip()
+>     return None
+>
+> def usuario_por_token(token):
+>     con = obtener_conexion()
+>     cur = con.cursor()
+>     cur.execute(
+>         "SELECT id, nombre, identificacion FROM usuarios WHERE token = ?",
+>         (token,)
+>     )
+>     fila = cur.fetchone()
+>     con.close()
+>
+ fila:
+>     if fila:
+>         return {
+>             "id": fila["id"],
+>             "nombre": fila["nombre"],
+>             "identificacion": fila["identificacion"]
+>         }
+>     return None
+>
+> class MiServidor(BaseHTTPRequestHandler):
+>
+>     def responder_json(self, codigo, datos):
+>         cuerpo = json.dumps(datos, ensure_ascii=False).encode("utf-8")
+>         self.send_response(codigo)
+    self>         self.send_header("Content-Type", "application/json; charset=utf-8")
+>         self.send_header("Content-Length", str(len(cuerpo)))
+>         self.end_headers()
+>         self.wfile.write(cuerpo)
+>
+>     def responder_html(self, codigo, html):
+>         cuerpo = html.encode("utf-8")
+>         self.send_response(codigo)
+>         self.send_header("Content-Type", "text/html; charset=utf-8")
+>         self.send_header("Content-Length", str(len(cuerpo)))
+>         self.end_headers()
+>         self.wfile.write(cuerpo)
+>
+>     def leer_json(self):
+>         try:
+>             largo = int(self.headers.get("Content-Length", 0))
+>         except:
+>             largo = 0
+>
+>         if largo > MAX_BODY_BYTES:
+>             self.responder_json(413, {
+>                 "ok": False,
+>                 "error": "El contenido es demasiado grande"
+>             })
+>             return None
+>
+>         try:
+>             contenido = self.rfile.read(largo).decode("utf-8")
+>             return json.loads(contenido)
+>         except:
+>             self.responder_json(400, {
+>                 "ok": False,
+>                 "error": "JSON no válido"
+>             })
+>             return None
+>
+>     def usuario_autenticado(self):
+>         token = token_desde_header(self)
+>         if not token:
+>             self.responder_json(401, {
+>                 "ok": False,
+>                 "error": "Token requerido"
+>             })
+        >             return None
+>
+  usuari>         usuario = usuario_por_token(token)
+ if not >         if not usuario:
+>             self.responder_json(401, {
+>                 "ok": False,
+>                 "error": "Token inválido"
+>             })
+>             return None
+suario
+
+>
+>         return usuario
+>
+>     def do_GET(self):
+>         if self.path == "/":
+>             try:
+>                 with open("index.html", "r", encoding="utf-8") as f:
+>                     html = f.read()
+>                 self.responder_html(200, html)
+>             except Exception as e:
+>                 self.responder_html(500, f"<h1>Error</h1><pre>{e}</pre>")
+>             return
+>
+>         if self.path == "/usuarios":
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute("SELECT id, nombre, identificacion FROM usuarios ORDER BY id")
+>             filas = cur.fetchall()
+>             con.close()
+>
+        >             usuarios = []
+>             for fila in filas:
+>                 usuarios.append({
+>                     "id": fila["id"],
+>                     "nombre": fila["nombre"],
+>                     "identificacion": fila["identificacion"]
+>                 })
+>
+>             self.responder_json(200, {
+>                 "ok": True,
+>                 "usuarios": usuarios
+>             })
+>             return
+>
+>         if self.path == "/perfil":
+>             usuario = self.usuario_autenticado()
+>             if not usuario:
+>                 return
+>
+>             self.responder_json(200, {
+>                 "ok": True,
+>                 "usuario": usuario
+>             })
+>             return
+>
+artas":>         if self.path == "/cartas":
+>             usuario = self.usuario_autenticado()
+>             if not usuario:
+>                 return
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "SELECT id, titulo, fecha FROM cartas WHERE usuario_id = ? ORDER BY id DESC",
+>                 (usuario["id"],)
+>             )
+>             filas = cur.fetchall()
+>             con.close()
+        >
+>             cartas = []
+>             for fila in filas:
+>                 cartas.append({
+        >                     "id": fila["id"],
+>                     "titulo": fila["titulo"],
+>                     "fecha": fila["fecha"]
+>                 })
+>
+        >             self.responder_json(200, {
+>                 "ok": True,
+>                 "cartas": cartas
+>             })
+eturn
+
+ >             return
+>
+f self.p>         if self.path.startswith("/cartas/"):
+>             usuario = self.usuario_autenticado()
+>             if not usuario:
+>                 return
+>
+>             partes = self.path.split("/")
+>             if len(partes) != 3 or not partes[2].isdigit():
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "Id de carta no válido"
+>                 })
+>                 return
+>
+>             carta_id = int(partes[2])
+>
+   con =>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "SELECT id, titulo, contenido, fecha FROM cartas WHERE id = ? AND usuario_id = ?",
+>                 (carta_id, usuario["id"])
+>             )
+>             fila = cur.fetchone()
+>             con.close()
+>
+>             if not fila:
+>                 self.responder_json(404, {
+             "o>                     "ok": False,
+>                     "error": "Carta no encontrada"
+>                 })
+>                 return
+>
+>             self.responder_json(200, {
+>                 "ok": True,
+>                 "carta": {
+>                     "id": fila["id"],
+>                     "titulo": fila["titulo"],
+>                     "contenido": fila["contenido"],
+>                     "fecha": fila["fecha"]
+>                 }
+>             })
+>             return
+>
+>         self.responder_json(404, {
+>             "ok": False,
+>             "error": "Ruta no encontrada"
+>         })
+>
+>     def do_POST(self):
+>         if self.path == "/registro":
+>             datos = self.leer_json()
+>             if datos is None:
+>                 return
+>
+nombre =>             nombre = str(datos.get("nombre", "")).strip()
+>             password = str(datos.get("password", "")).strip()
+>
+>             if not nombre or not password:
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "Faltan nombre o password"
+>                 })
+>                 return
+>
+>             if len(nombre) < 3:
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "El nombre debe tener al menos 3 caracteres"
+>                 })
+>                 return
+        >
+>             if len(password) < 4:
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "La password debe tener al menos 4 caracteres"
+          })
+ >                 })
+>                 return
+        >
+>             password_hash = hash_password(password)
+>
+        >             con = obtener_conexion()
+>             cur = con.cursor()
+>
+>             try:
+>                 while True:
+>                     identificacion = generar_identificacion()
+>                     token = generar_token()
+>                     try:
+>                         cur.execute(
+>                             "INSERT INTO usuarios (nombre, password_hash, identificacion, token) VALUES (?, ?, ?, ?)",
+>                             (nombre, password_hash, identificacion, token)
+>                         )
+>                         con.commit()
+        >                         break
+>                     except sqlite3.IntegrityError as e:
+>                         texto_error = str(e).lower()
+>                         if "nombre" in texto_error:
+        >                             con.close()
+>                             self.responder_json(409, {
+        >                                 "ok": False,
+>                                 "error": "Ese nombre ya existe"
+        >                             })
+        >                             return
+>
+>                 con.close()
+>
+>                 self.responder_json(201, {
+>                     "ok": True,
+>                     "mensaje": "Usuario creado",
+>                     "identificacion": identificacion,
+>                     "token": token
+>                 })
+>                 return
+>
+>             except Exception as e:
+>                 con.close()
+>                 self.responder_json(500, {
+>                     "ok": False,
+>                     "error": f"Error interno: {e}"
+>                 })
+>                 return
+>
+>         if self.path == "/login":
+>             datos = self.leer_json()
+>             if datos is None:
+>                 return
+>
+>             nombre = str(datos.get("nombre", "")).strip()
+       p>             password = str(datos.get("password", "")).strip()
+>
+>             if not nombre or not password:
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "Faltan nombre o password"
+>                 })
+>                 return
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "SELECT id, nombre, password_hash, identificacion, token FROM usuarios WHERE nombre = ?",
+>                 (nombre,)
+>             )
+>             fila = cur.fetchone()
+>             con.close()
+>
+        >             if not fila or not verificar_password(password, fila["password_hash"]):
+>                 self.responder_json(401, {
+>                     "ok": False,
+>                     "error": "Credenciales incorrectas"
+>                 })
+>                 return
+>
+>             self.responder_json(200, {
+>                 "ok": True,
+>                 "mensaje": "Login correcto",
+>                 "token": fila["token"],
+>                 "identificacion": fila["identificacion"]
+>             })
+>             return
+>
+>         if self.path == "/cartas":
+>             usuario = self.usuario_autenticado()
+>             if not usuario:
+>                 return
+>
+>             datos = self.leer_json()
+>             if datos is None:
+>                 return
+>
+>             titulo = str(datos.get("titulo", "")).strip()
+>             contenido = str(datos.get("contenido", "")).strip()
+>
+if not t>             if not titulo or not contenido:
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "Faltan titulo o contenido"
+>                 })
+>                 return
+>
+>             fecha = datetime.now().isoformat()
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "INSERT INTO cartas (usuario_id, titulo, contenido, fecha) VALUES (?, ?, ?, ?)",
+>                 (usuario["id"], titulo, contenido, fecha)
+>             )
+>             carta_id = cur.lastrowid
+>             con.commit()
+>             con.close()
+>
+>             self.responder_json(201, {
+>                 "ok": True,
+>                 "mensaje": "Carta guardada",
+>                 "carta": {
+>                     "id": carta_id,
+>                     "titulo": titulo,
+>                     "fecha": fecha
+>                 }
+      }>             })
+>             return
+>
+>         self.responder_json(404, {
+>             "ok": False,
+>             "error": "Ruta no encontrada"
+>         })
+>
+> if __name__ == "__main__":
+>     iniciar_bd()
+rvidor =>     servidor = HTTPServer(("0.0.0.0", 8000), MiServidor)
+>     print("Servidor escuchando en puerto 8000...")
+idor.ser>     servidor.serve_forever()
+> EOF
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker stop mi-api-contenedor
+cker rm mi-api-contenedor
+docker build --no-cache -t mi-api .
+docker run -d -p 8000:8000 -v "$(pwd):/app" --name mi-api-contenedor mi-api
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker rm mi-api-contenedor
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker build --no-cache -t mi-api .
+[+] Building 1.8s (8/8) FINISHED                                                                                                                                                                                              docker:default
+ => [internal] load build definition from Dockerfile                                                                                                                                                                                    0.0s
+ => => transferring dockerfile: 137B                                                                                                                                                                                                    0.0s
+ => [internal] load metadata for docker.io/library/python:3.12-slim                                                                                                                                                                     1.3s
+ => [internal] load .dockerignore                                                                                                                                                                                                       0.0s
+ => => transferring context: 2B                                                                                                                                                                                                         0.0s
+ => [1/3] FROM docker.io/library/python:3.12-slim@sha256:ccc7089399c8bb65dd1fb3ed6d55efa538a3f5e7fca3f5988ac3b5b87e593bf0                                                                                                               0.0s
+ => => resolve docker.io/library/python:3.12-slim@sha256:ccc7089399c8bb65dd1fb3ed6d55efa538a3f5e7fca3f5988ac3b5b87e593bf0                                                                                                               0.0s
+ => [internal] load build context                                                                                                                                                                                                       0.0s
+ => => transferring context: 12.87kB                                                                                                                                                                                                    0.0s
+ => CACHED [2/3] WORKDIR /app                                                                                                                                                                                                           0.0s
+ => [3/3] COPY app.py /app/app.py                                                                                                                                                                                                       0.0s
+ => exporting to image                                                                                                                                                                                                                  0.2s
+ => => exporting layers                                                                                                                                                                                                                 0.1s
+ => => exporting manifest sha256:5387f3b78260d52c1a8b016c4557bf2bad8f9f3b644722b74607e90ec55d4c00                                                                                                                                       0.0s
+ => => exporting config sha256:1d9ca20a934a703f34f3b94291e3cb3f5b5b07356fb748048491a64cac833824                                                                                                                                         0.0s
+ => => exporting attestation manifest sha256:4aa2c0450616ea53441fec504954702b3ce37436eadd03500b9e6d43da18c3e8                                                                                                                           0.0s
+ => => exporting manifest list sha256:348d7746d25dc3933c38df0dd34b928ccfc4d3473fa22f994feadb4a16f96038                                                                                                                                  0.0s
+ => => naming to docker.io/library/mi-api:latest                                                                                                                                                                                        0.0s
+ => => unpacking to docker.io/library/mi-api:latest                                                                                                                                                                                     0.0s
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker run -d -p 8000:8000 -v "$(pwd):/app" --name mi-api-contenedor mi-api
+aa77a7fbcf72d5dab551d7e31d12b7a83d0ad5ebd97f5b76c02dd310dfc8ebcd
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# cat > index.html <<'EOF'
+> <!DOCTYPE html>
+> <html lang="es">
+> <head>
+>   <meta charset="UTF-8">
+>   <title>Mi web de cartas</title>
+>   <style>
+>     body {
+    font>       font-family: Arial, sans-serif;
+>       max-width: 900px;
+>       margin: 30px auto;
+>       padding: 20px;
+>     }
+>     input, textarea, button {
+>       margin: 5px 0;
+>       padding: 8px;
+>       width: 100%;
+>       max-width: 500px;
+>     }
+>     textarea {
+>       min-height: 120px;
+>     }
+>     .caja {
+>       border: 1px solid #ccc;
+>       padding: 15px;
+>       margin-bottom: 20px;
+>       border-radius: 8px;
+>     }
+>     pre {
+>       background: #f4f4f4;
+>       padding: 10px;
+>       white-space: pre-wrap;
+>       word-break: break-word;
+>     }
+>   </style>
+> </head>
+> <body>
+>   <h1>Mi web de cartas</h1>
+>   <p>Servidor web funcionando</p>
+>
+>   <div class="caja">
+>     <h2>Registro</h2>
+>     <form id="registroForm">
+>       <input type="text" id="registroNombre" placeholder="Nombre" required>
+>       <input type="password" id="registroPassword" placeholder="Password" required>
+  <butt>       <button type="submit">Crear cuenta</button>
+>     </form>
+>   </div>
+>
+>   <div class="caja">
+>     <h2>Login</h2>
+>     <form id="loginForm">
+>       <input type="text" id="loginNombre" placeholder="Nombre" required>
+>       <input type="password" id="loginPassword" placeholder="Password" required>
+>       <button type="submit">Entrar</button>
+>     </form>
+>   </div>
+>
+>   <div class="caja">
+>     <h2>Sesión actual</h2>
+>     <p><strong>Token:</strong></p>
+>     <pre id="tokenActual">(todavía no has iniciado sesión)</pre>
+>   </div>
+>
+>   <div class="caja">
+>     <h2>Resultado</h2>
+>     <pre id="resultado"></pre>
+>   </div>
+>
+>   <script>
+>     const registroForm = document.getElementById("registroForm");
+>     const loginForm = document.getElementById("loginForm");
+>     const resultado = document.getElementById("resultado");
+>     const tokenActual = document.getElementById("tokenActual");
+>
+>     let tokenGuardado = localStorage.getItem("token") || "";
+>     mostrarToken();
+>
+>     function mostrarToken() {
+>       if (tokenGuardado) {
+>         tokenActual.textContent = tokenGuardado;
+>       } else {
+>         tokenActual.textContent = "(todavía no has iniciado sesión)";
+>       }
+>     }
+>
+>     registroForm.addEventListener("submit", async function(e) {
+>       e.preventDefault();
+>
+      co>       const nombre = document.getElementById("registroNombre").value;
+>       const password = document.getElementById("registroPassword").value;
+>
+>       const res = await fetch("/registro", {
+>         method: "POST",
+>         headers: {
+>           "Content-Type": "application/json"
+>         },
+>         body: JSON.stringify({ nombre, password })
+>       });
+>
+>       const data = await res.json();
+>       resultado.textContent = JSON.stringify(data, null, 2);
+>     });
+ loginF>
+>     loginForm.addEventListener("submit", async function(e) {
+>       e.preventDefault();
+>
+>       const nombre = document.getElementById("loginNombre").value;
+>       const password = document.getElementById("loginPassword").value;
+>
+>       const res = await fetch("/login", {
+>         method: "POST",
+>         headers: {
+>           "Content-Type": "application/json"
+>         },
+>         body: JSON.stringify({ nombre, password })
+>       });
+>
+>       const data = await res.json();
+>
+>       if (data.token) {
+>         tokenGuardado = data.token;
+       l>         localStorage.setItem("token", tokenGuardado);
+>         mostrarToken();
+>       }
+>
+>       resultado.textContent = JSON.stringify(data, null, 2);
+>     });
+>   </script>
+> </body>
+> </html>
+> EOF
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker stop mi-api-contenedor
+cker rm mi-api-contenedor
+docker run -d -p 8000:8000 -v "$(pwd):/app" --name mi-api-contenedor mi-api
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker rm mi-api-contenedor
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker run -d -p 8000:8000 -v "$(pwd):/app" --name mi-api-contenedor mi-api
+869d67956396b51d933d02c88c9d0d551392c1261b716576d565e1c977ec23d6
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# cat > index.html <<'EOF'
+> <!DOCTYPE html>
+> <html lang="es">
+> <head>
+>   <meta charset="UTF-8">
+>   <title>Mi web de cartas</title>
+>   <style>
+>     body {
+>       font-family: Arial, sans-serif;
+    max->       max-width: 900px;
+>       margin: 30px auto;
+>       padding: 20px;
+>       background: #f7f7f7;
+>     }
+>     h1, h2 {
+>       margin-top: 0;
+>     }
+>     input, textarea, button {
+>       margin: 6px 0;
+>       padding: 10px;
+>       width: 100%;
+>       max-width: 600px;
+>       box-sizing: border-box;
+>     }
+>     textarea {
+>       min-height: 140px;
+>       resize: vertical;
+>     }
+>     button {
+>       cursor: pointer;
+>     }
+>     .caja {
+>       background: white;
+ border:>       border: 1px solid #ddd;
+>       padding: 16px;
+>       margin-bottom: 20px;
+>       border-radius: 10px;
+>     }
+    pre >     pre {
+>       background: #f0f0f0;
+>       padding: 12px;
+>       white-space: pre-wrap;
+>       word-break: break-word;
+>       border-radius: 6px;
+>     }
+>     .carta {
+>       border: 1px solid #ddd;
+>       border-radius: 8px;
+>       padding: 12px;
+>       margin-top: 10px;
+>       background: #fafafa;
+>     }
+>   </style>
+> </head>
+> <body>
+>   <h1>Mi web de cartas</h1>
+>   <p>Servidor web funcionando</p>
+>
+>   <div class="caja">
+>     <h2>Registro</h2>
+>     <form id="registroForm">
+>       <input type="text" id="registroNombre" placeholder="Nombre" required>
+>       <input type="password" id="registroPassword" placeholder="Password" required>
+  <butt>       <button type="submit">Crear cuenta</button>
+>     </form>
+>   </div>
+>
+lass="c>   <div class="caja">
+>     <h2>Login</h2>
+>     <form id="loginForm">
+>       <input type="text" id="loginNombre" placeholder="Nombre" required>
+>       <input type="password" id="loginPassword" placeholder="Password" required>
+>       <button type="submit">Entrar</button>
+>     </form>
+>   </div>
+>
+"caja">   <div class="caja">
+>     <h2>Sesión actual</h2>
+>     <p><strong>Token:</strong></p>
+>     <pre id="tokenActual">(todavía no has iniciado sesión)</pre>
+>   </div>
+>
+>   <div class="caja">
+>     <h2>Crear carta</h2>
+taForm">     <form id="cartaForm">
+>       <input type="text" id="tituloCarta" placeholder="Título de la carta" required>
+>       <textarea id="contenidoCarta" placeholder="Escribe aquí tu carta..." required></textarea>
+>       <button type="submit">Guardar carta</button>
+>     </form>
+>   </div>
+>
+>   <div class="caja">
+>     <h2>Mis cartas</h2>
+>     <button id="btnCargarCartas">Ver mis cartas</button>
+>     <div id="listaCartas"></div>
+>   </div>
+>
+>   <div class="caja">
+  <h2>>     <h2>Resultado</h2>
+>     <pre id="resultado"></pre>
+>   </div>
+>
+>   <script>
+>     const registroForm = document.getElementById("registroForm");
+>     const loginForm = document.getElementById("loginForm");
+>     const cartaForm = document.getElementById("cartaForm");
+>     const resultado = document.getElementById("resultado");
+>     const tokenActual = document.getElementById("tokenActual");
+>     const btnCargarCartas = document.getElementById("btnCargarCartas");
+>     const listaCartas = document.getElementById("listaCartas");
+>
+  let to>     let tokenGuardado = localStorage.getItem("token") || "";
+  mostra>     mostrarToken();
+>
+  functi>     function mostrarToken() {
+>       if (tokenGuardado) {
+>         tokenActual.textContent = tokenGuardado;
+>       } else {
+>         tokenActual.textContent = "(todavía no has iniciado sesión)";
+>       }
+>     }
+>
+>     function mostrarResultado(data) {
+>       resultado.textContent = JSON.stringify(data, null, 2);
+>     }
+>
+   regis>     registroForm.addEventListener("submit", async function(e) {
+>       e.preventDefault();
+>
+>       const nombre = document.getElementById("registroNombre").value;
+>       const password = document.getElementById("registroPassword").value;
+>
+     con>       const res = await fetch("/registro", {
+>         method: "POST",
+>         headers: {
+>           "Content-Type": "application/json"
+>         },
+>         body: JSON.stringify({ nombre, password })
+>       });
+>
+>       const data = await res.json();
+>       mostrarResultado(data);
+>     });
+    logi>
+>     loginForm.addEventListener("submit", async function(e) {
+>       e.preventDefault();
+>
+>       const nombre = document.getElementById("loginNombre").value;
+>       const password = document.getElementById("loginPassword").value;
+>
+>       const res = await fetch("/login", {
+>         method: "POST",
+>         headers: {
+>           "Content-Type": "application/json"
+>         },
+>         body: JSON.stringify({ nombre, password })
+>       });
+>
+>       const data = await res.json();
+>
+>       if (data.token) {
+>         tokenGuardado = data.token;
+>         localStorage.setItem("token", tokenGuardado);
+>         mostrarToken();
+>       }
+>
+>       mostrarResultado(data);
+>     });
+>
+>     cartaForm.addEventListener("submit", async function(e) {
+>       e.preventDefault();
+>
+tokenG>       if (!tokenGuardado) {
+>         mostrarResultado({ ok: false, error: "Primero debes iniciar sesión" });
+>         return;
+>       }
+>
+>       const titulo = document.getElementById("tituloCarta").value;
+>       const contenido = document.getElementById("contenidoCarta").value;
+>
+t res = >       const res = await fetch("/cartas", {
+>         method: "POST",
+>         headers: {
+>           "Content-Type": "application/json",
+>           "Authorization": "Bearer " + tokenGuardado
+>         },
+>         body: JSON.stringify({ titulo, contenido })
+>       });
+>
+>       const data = await res.json();
+>       mostrarResultado(data);
+>
+>       if (data.ok) {
+>         document.getElementById("tituloCarta").value = "";
+>         document.getElementById("contenidoCarta").value = "";
+>         cargarCartas();
+>       }
+>     });
+>
+>     btnCargarCartas.addEventListener("click", cargarCartas);
+>
+>     async function cargarCartas() {
+>       if (!tokenGuardado) {
+>         mostrarResultado({ ok: false, error: "Primero debes iniciar sesión" });
+>         return;
+>       }
+>
+>       const res = await fetch("/cartas", {
+>         headers: {
+>           "Authorization": "Bearer " + tokenGuardado
+>         }
+>       });
+>
+>       const data = await res.json();
+>       mostrarResultado(data);
+>
+>       listaCartas.innerHTML = "";
+>
+>       if (!data.ok) {
+>         return;
+>       }
+>
+>       if (!data.cartas || data.cartas.length === 0) {
+>         listaCartas.innerHTML = "<p>No tienes cartas guardadas.</p>";
+>         return;
+>       }
+>
+>       data.cartas.forEach(carta => {
+>         const div = document.createElement("div");
+>         div.className = "carta";
+>         div.innerHTML = `
+>           <strong>ID:</strong> ${carta.id}<br>
+>           <strong>Título:</strong> ${carta.titulo}<br>
+>           <strong>Fecha:</strong> ${carta.fecha}
+>         `;
+>         listaCartas.appendChild(div);
+>       });
+>     }
+>   </script>
+> </body>
+> </html>
+> EOF
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker stop mi-api-contenedor
+cker rm mi-api-contenedor
+docker run -d -p 8000:8000 -v "$(pwd):/app" --name mi-api-contenedor mi-api
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker rm mi-api-contenedor
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker run -d -p 8000:8000 -v "$(pwd):/app" --name mi-api-contenedor mi-api
+30c8599fd42aa3ef7b8152dc9610cb2f48fc2cacbf6f7d8d69558f500f9bf050
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# cat > app.py <<'EOF'
+> from http.server import BaseHTTPRequestHandler, HTTPServer
+> import json
+ort secr> import sqlite3
+> import secrets
+> import hashlib
+> from datetime import datetime
+>
+FILE> DB_FILE = "datos.db"
+> MAX_BODY_BYTES = 10240
+>
+> def hash_password(password):
+>     salt = secrets.token_hex(16)
+>     digest = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+>     return f"{salt}${digest}"
+>
+> def verificar_password(password, guardado):
+>     try:
+>         salt, digest = guardado.split("$", 1)
+>         nuevo = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+>         return secrets.compare_digest(nuevo, digest)
+>     except:
+>         return False
+>
+> def generar_identificacion():
+>     return secrets.token_hex(4).upper()
+>
+> def generar_token():
+>     return secrets.token_hex(32)
+>
+> def iniciar_bd():
+>     con = sqlite3.connect(DB_FILE)
+>     cur = con.cursor()
+>
+ur.execu>     cur.execute("""
+>         CREATE TABLE IF NOT EXISTS usuarios (
+>             id INTEGER PRIMARY KEY AUTOINCREMENT,
+>             nombre TEXT NOT NULL UNIQUE,
+>             password_hash TEXT NOT NULL,
+        >             identificacion TEXT NOT NULL UNIQUE,
+>             token TEXT NOT NULL UNIQUE
+>         )
+>     """)
+>
+>     cur.execute("""
+>         CREATE TABLE IF NOT EXISTS cartas (
+>             id INTEGER PRIMARY KEY AUTOINCREMENT,
+>             usuario_id INTEGER NOT NULL,
+>             titulo TEXT NOT NULL,
+>             contenido TEXT NOT NULL,
+>             fecha TEXT NOT NULL,
+>             FOREIGN KEY (usuario_id) REFERENCES usuarios(id)
+>         )
+   """>     """)
+>
+>     con.commit()
+>     con.close()
+>
+> def obtener_conexion():
+>     con = sqlite3.connect(DB_FILE)
+>     con.row_factory = sqlite3.Row
+>     return con
+>
+> def token_desde_header(handler):
+>     auth = handler.headers.get("Authorization", "")
+>     if auth.startswith("Bearer "):
+>         return auth[7:].strip()
+>     return None
+>
+> def usuario_por_token(token):
+>     con = obtener_conexion()
+>     cur = con.cursor()
+>     cur.execute(
+>         "SELECT id, nombre, identificacion FROM usuarios WHERE token = ?",
+ (token>         (token,)
+>     )
+>     fila = cur.fetchone()
+>     con.close()
+>
+>     if fila:
+>         return {
+>             "id": fila["id"],
+>             "nombre": fila["nombre"],
+>             "identificacion": fila["identificacion"]
+>         }
+ return >     return None
+>
+> class MiServidor(BaseHTTPRequestHandler):
+>
+>     def responder_json(self, codigo, datos):
+>         cuerpo = json.dumps(datos, ensure_ascii=False).encode("utf-8")
+>         self.send_response(codigo)
+>         self.send_header("Content-Type", "application/json; charset=utf-8")
+>         self.send_header("Content-Length", str(len(cuerpo)))
+>         self.end_headers()
+>         self.wfile.write(cuerpo)
+>
+>     def responder_html(self, codigo, html):
+>         cuerpo = html.encode("utf-8")
+>         self.send_response(codigo)
+>         self.send_header("Content-Type", "text/html; charset=utf-8")
+>         self.send_header("Content-Length", str(len(cuerpo)))
+>         self.end_headers()
+>         self.wfile.write(cuerpo)
+json(s>
+>     def leer_json(self):
+>         try:
+>             largo = int(self.headers.get("Content-Length", 0))
+>         except:
+>             largo = 0
+>
+>         if largo > MAX_BODY_BYTES:
+>             self.responder_json(413, {
+>                 "ok": False,
+>                 "error": "El contenido es demasiado grande"
+>             })
+>             return None
+>
+>         try:
+>             contenido = self.rfile.read(largo).decode("utf-8")
+>             return json.loads(contenido)
+>         except:
+>             self.responder_json(400, {
+>                 "ok": False,
+>                 "error": "JSON no válido"
+>             })
+>             return None
+>
+>     def usuario_autenticado(self):
+>         token = token_desde_header(self)
+>         if not token:
+>             self.responder_json(401, {
+>                 "ok": False,
+>                 "error": "Token requerido"
+>             })
+>             return None
+>
+>         usuario = usuario_por_token(token)
+>         if not usuario:
+>             self.responder_json(401, {
+>                 "ok": False,
+>                 "error": "Token inválido"
+>             })
+>             return None
+>
+>         return usuario
+>
+>     def do_GET(self):
+>         if self.path == "/":
+>             try:
+>                 with open("index.html", "r", encoding="utf-8") as f:
+>                     html = f.read()
+>                 self.responder_html(200, html)
+>             except Exception as e:
+        >                 self.responder_html(500, f"<h1>Error</h1><pre>{e}</pre>")
+>             return
+>
+>         if self.path == "/api/health":
+>             self.responder_json(200, {
+>                 "ok": True,
+>                 "mensaje": "API activa"
+>             })
+>             return
+>
+>         if self.path == "/api/usuarios/perfil":
+>             usuario = self.usuario_autenticado()
+>             if not usuario:
+>                 return
+>
+>             self.responder_json(200, {
+>                 "ok": True,
+>                 "usuario": usuario
+        >             })
+>             return
+  if sel>
+>         if self.path == "/api/cartas/listar":
+>             usuario = self.usuario_autenticado()
+>             if not usuario:
+>                 return
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "SELECT id, titulo, fecha FROM cartas WHERE usuario_id = ? ORDER BY id DESC",
+>                 (usuario["id"],)
+>             )
+>             filas = cur.fetchall()
+>             con.close()
+>
+>             cartas = []
+>             for fila in filas:
+        >                 cartas.append({
+>                     "id": fila["id"],
+>                     "titulo": fila["titulo"],
+>                     "fecha": fila["fecha"]
+>                 })
+>
+>             self.responder_json(200, {
+>                 "ok": True,
+>                 "cartas": cartas
+>             })
+>             return
+>
+>         if self.path.startswith("/api/cartas/ver/"):
+>             usuario = self.usuario_autenticado()
+>             if not usuario:
+>                 return
+>
+refijo =>             prefijo = "/api/cartas/ver/"
+>             valor = self.path[len(prefijo):]
+>
+>             if not valor.isdigit():
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "Id de carta no válido"
+>                 })
+>                 return
+>
+>             carta_id = int(valor)
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "SELECT id, titulo, contenido, fecha FROM cartas WHERE id = ? AND usuario_id = ?",
+>                 (carta_id, usuario["id"])
+>             )
+>             fila = cur.fetchone()
+>             con.close()
+>
+>             if not fila:
+>                 self.responder_json(404, {
+>                     "ok": False,
+>                     "error": "Carta no encontrada"
+>                 })
+        >                 return
+>
+>             self.responder_json(200, {
+>                 "ok": True,
+>                 "carta": {
+>                     "id": fila["id"],
+>                     "titulo": fila["titulo"],
+>                     "contenido": fila["contenido"],
+>                     "fecha": fila["fecha"]
+>                 }
+>             })
+>             return
+>
+>         self.responder_json(404, {
+>             "ok": False,
+>             "error": "Ruta no encontrada"
+>         })
+>
+>     def do_POST(self):
+>         if self.path == "/api/usuarios/registro":
+>             datos = self.leer_json()
+>             if datos is None:
+>                 return
+>
+>             nombre = str(datos.get("nombre", "")).strip()
+>             password = str(datos.get("password", "")).strip()
+>
+>             if not nombre or not password:
+        >                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "Faltan nombre o password"
+>                 })
+>                 return
+>
+>             if len(nombre) < 3:
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "El nombre debe tener al menos 3 caracteres"
+>                 })
+>                 return
+>
+>             if len(password) < 4:
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "La password debe tener al menos 4 caracteres"
+>                 })
+>                 return
+>
+>             password_hash = hash_password(password)
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>
+>             try:
+>                 while True:
+>                     identificacion = generar_identificacion()
+>                     token = generar_token()
+>                     try:
+>                         cur.execute(
+>                             "INSERT INTO usuarios (nombre, password_hash, identificacion, token) VALUES (?, ?, ?, ?)",
+>                             (nombre, password_hash, identificacion, token)
+>                         )
+>                         con.commit()
+>                         break
+>                     except sqlite3.IntegrityError as e:
+>                         texto_error = str(e).lower()
+>                         if "nombre" in texto_error:
+>                             con.close()
+>                             self.responder_json(409, {
+>                                 "ok": False,
+>                                 "error": "Ese nombre ya existe"
+>                             })
+        >                             return
+>
+>                 con.close()
+>
+>                 self.responder_json(201, {
+>                     "ok": True,
+>                     "mensaje": "Usuario creado",
+>                     "identificacion": identificacion,
+>                     "token": token
+>                 })
+>                 return
+>
+>             except Exception as e:
+        >                 con.close()
+>                 self.responder_json(500, {
+>                     "ok": False,
+>                     "error": f"Error interno: {e}"
+>                 })
+>                 return
+>
+       i>         if self.path == "/api/usuarios/login":
+>             datos = self.leer_json()
+>             if datos is None:
+>                 return
+>
+>             nombre = str(datos.get("nombre", "")).strip()
+>             password = str(datos.get("password", "")).strip()
+        >
+>             if not nombre or not password:
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "Faltan nombre o password"
+>                 })
+>                 return
+>
+        >             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "SELECT id, nombre, password_hash, identificacion, token FROM usuarios WHERE nombre = ?",
+>                 (nombre,)
+>             )
+>             fila = cur.fetchone()
+>             con.close()
+>
+>             if not fila or not verificar_password(password, fila["password_hash"]):
+>                 self.responder_json(401, {
+>                     "ok": False,
+>                     "error": "Credenciales incorrectas"
+>                 })
+>                 return
+>
+       s>             self.responder_json(200, {
+>                 "ok": True,
+>                 "mensaje": "Login correcto",
+>                 "token": fila["token"],
+>                 "identificacion": fila["identificacion"]
+)
+    >             })
+>             return
+>
+        >         if self.path == "/api/cartas/crear":
+>             usuario = self.usuario_autenticado()
+>             if not usuario:
+        >                 return
+>
+>             datos = self.leer_json()
+>             if datos is None:
+>                 return
+>
+>             titulo = str(datos.get("titulo", "")).strip()
+>             contenido = str(datos.get("contenido", "")).strip()
+>
+        >             if not titulo or not contenido:
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "Faltan titulo o contenido"
+>                 })
+>                 return
+>
+>             fecha = datetime.now().isoformat()
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "INSERT INTO cartas (usuario_id, titulo, contenido, fecha) VALUES (?, ?, ?, ?)",
+        >                 (usuario["id"], titulo, contenido, fecha)
+>             )
+>             carta_id = cur.lastrowid
+>             con.commit()
+>             con.close()
+>
+>             self.responder_json(201, {
+>                 "ok": True,
+>                 "mensaje": "Carta guardada",
+>                 "carta": {
+>                     "id": carta_id,
+>                     "titulo": titulo,
+>                     "fecha": fecha
+   }
+  >                 }
+>             })
+>             return
+>
+responde>         self.responder_json(404, {
+>             "ok": False,
+>             "error": "Ruta no encontrada"
+>         })
+>
+> if __name__ == "__main__":
+>     iniciar_bd()
+>     servidor = HTTPServer(("0.0.0.0", 8000), MiServidor)
+>     print("Servidor escuchando en puerto 8000...")
+>     servidor.serve_forever()
+> EOF
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker stop mi-api-contenedor
+mi-api-contenedor
+docker run -d -p 8000:8000 -v "$(pwd):/app" --name mi-api-contenedor mi-api
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker rm mi-api-contenedor
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker run -d -p 8000:8000 -v "$(pwd):/app" --name mi-api-contenedor mi-api
+9432a1ae5d2535099a4c49080c4be0c9e770d2c6d37fae0f1122c60cf87da839
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/api/health
+{"ok": true, "mensaje": "API activa"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl -X POST http://localhost:8000/api/usuarios/login -H "Content-Type: application/json" -d "{\"nombre\":\"juan\",\"password\":\"1234\"}"
+
+assd
+{"ok": true, "mensaje": "Login correcto", "token": "38d5238b41165d379ea966d3c3805644e25d59aeed2b873ff83510c1c4844675", "identificacion": "2D9F470F"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker#
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# assd
+Command 'assd' not found, did you mean:
+  command 'sssd' from deb sssd-common (2.9.4-1.1ubuntu6.3)
+  command 'tssd' from deb tcm (2.20+TSQD-7)
+  command 'ass' from deb irpas (0.10-9)
+  command 'afsd' from deb openafs-client (1.8.10-2.1ubuntu3.4)
+  command 'ascd' from deb ascd (0.13.2-7)
+Try: apt install <deb name>
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/api/cartas/listar -H "Authorization: Bearer TU_TOKEN_REAL"
+{"ok": false, "error": "Token inválido"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl -X POST http://localhost:8000/api/cartas/crear -H "Content-Type: application/json" -H "Authorization: Bearer TU_TOKEN_REAL" -d "{\"titulo\":\"Carta desde n8n\",\"contenido\":\"Hola desde rutas nuevas.\"}"
+{"ok": false, "error": "Token inválido"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# cd /mnt/c/Users/abund/OneDrive/Escritorio/app1Doker
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# pwd
+/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# cp app.py app.py.bak
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# ls
+Dockerfile  app.py  app.py.bak  datos.db  index.html
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# app.py
+pp.py.bak
+Dockerfile
+datos.db
+index.htmlapp.py: command not found
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# app.py.bak
+app.py.bak: command not found
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# Dockerfile
+Dockerfile: command not found
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# datos.db
+datos.db: command not found
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# index.html
+index.html: command not found
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# cat > app.py <<'EOF'
+> from http.server import BaseHTTPRequestHandler, HTTPServer
+> import json
+> import sqlite3
+> import secrets
+> import hashlib
+datetime> from datetime import datetime
+>
+FILE> DB_FILE = "datos.db"
+MAX_> MAX_BODY_BYTES = 10240
+>
+f hash_> def hash_password(password):
+>     salt = secrets.token_hex(16)
+>     digest = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+>     return f"{salt}${digest}"
+>
+icar_pa> def verificar_password(password, guardado):
+>     try:
+>         salt, digest = guardado.split("$", 1)
+>         nuevo = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+>         return secrets.compare_digest(nuevo, digest)
+
+      >     except:
+>         return False
+>
+> def generar_identificacion():
+>     return secrets.token_hex(4).upper()
+>
+> def generar_token():
+>     return secrets.token_hex(32)
+>
+ar_bd(> def iniciar_bd():
+>     con = sqlite3.connect(DB_FILE)
+>     cur = con.cursor()
+>
+>     cur.execute("""
+>         CREATE TABLE IF NOT EXISTS usuarios (
+>             id INTEGER PRIMARY KEY AUTOINCREMENT,
+>             nombre TEXT NOT NULL UNIQUE,
+>             password_hash TEXT NOT NULL,
+>             identificacion TEXT NOT NULL UNIQUE,
+>             token TEXT NOT NULL UNIQUE
+>         )
+>     """)
+>
+>     cur.execute("""
+>         CREATE TABLE IF NOT EXISTS cartas (
+>             id INTEGER PRIMARY KEY AUTOINCREMENT,
+>             usuario_id INTEGER NOT NULL,
+>             titulo TEXT NOT NULL,
+>             contenido TEXT NOT NULL,
+>             fecha TEXT NOT NULL,
+>             FOREIGN KEY (usuario_id) REFERENCES usuarios(id)
+>         )
+>     """)
+>
+>     con.commit()
+>     con.close()
+>
+> def obtener_conexion():
+>     con = sqlite3.connect(DB_FILE)
+>     con.row_factory = sqlite3.Row
+>     return con
+>
+> def token_desde_header(handler):
+>     auth = handler.headers.get("Authorization", "")
+>     if auth.startswith("Bearer "):
+>         return auth[7:].strip()
+>     return None
+>
+> def usuario_por_token(token):
+>     con = obtener_conexion()
+>     cur = con.cursor()
+>     cur.execute(
+>         "SELECT id, nombre, identificacion FROM usuarios WHERE token = ?",
+>         (token,)
+>     )
+>     fila = cur.fetchone()
+>     con.close()
+>
+>     if fila:
+>         return {
+>             "id": fila["id"],
+>             "nombre": fila["nombre"],
+>             "identificacion": fila["identificacion"]
+>         }
+>     return None
+>
+> class MiServidor(BaseHTTPRequestHandler):
+>
+>     def responder_json(self, codigo, datos):
+>         cuerpo = json.dumps(datos, ensure_ascii=False).encode("utf-8")
+>         self.send_response(codigo)
+>         self.send_header("Content-Type", "application/json; charset=utf-8")
+>         self.send_header("Content-Length", str(len(cuerpo)))
+ self.en>         self.end_headers()
+>         self.wfile.write(cuerpo)
+>
+>     def responder_html(self, codigo, html):
+>         cuerpo = html.encode("utf-8")
+>         self.send_response(codigo)
+>         self.send_header("Content-Type", "text/html; charset=utf-8")
+>         self.send_header("Content-Length", str(len(cuerpo)))
+>         self.end_headers()
+>         self.wfile.write(cuerpo)
+>
+>     def leer_json(self):
+>         try:
+>             largo = int(self.headers.get("Content-Length", 0))
+>         except:
+>             largo = 0
+>
+>         if largo > MAX_BODY_BYTES:
+>             self.responder_json(413, {
+>                 "ok": False,
+>                 "error": "El contenido es demasiado grande"
+>             })
+>             return None
+        >
+>         try:
+>             contenido = self.rfile.read(largo).decode("utf-8")
+>             return json.loads(contenido)
+>         except:
+        >             self.responder_json(400, {
+>                 "ok": False,
+>                 "error": "JSON no válido"
+>             })
+>             return None
+>
+>     def usuario_autenticado(self):
+>         token = token_desde_header(self)
+>         if not token:
+>             self.responder_json(401, {
+>                 "ok": False,
+>                 "error": "Token requerido"
+>             })
+>             return None
+>
+>         usuario = usuario_por_token(token)
+>         if not usuario:
+>             self.responder_json(401, {
+>                 "ok": False,
+>                 "error": "Token inválido"
+>             })
+>             return None
+>
+>         return usuario
+>
+>     def do_GET(self):
+self.pat>         if self.path == "/":
+>             try:
+       w>                 with open("index.html", "r", encoding="utf-8") as f:
+>                     html = f.read()
+>                 self.responder_html(200, html)
+>             except Exception as e:
+>                 self.responder_html(500, f"<h1>Error</h1><pre>{e}</pre>")
+>             return
+>
+>         if self.path == "/api/health":
+>             self.responder_json(200, {
+>                 "ok": True,
+>                 "mensaje": "API activa"
+>             })
+>             return
+>
+>         if self.path == "/api/usuarios/perfil":
+>             usuario = self.usuario_autenticado()
+        >             if not usuario:
+>                 return
+>
+>             self.responder_json(200, {
+>                 "ok": True,
+>                 "usuario": usuario
+>             })
+>             return
+>
+>         if self.path == "/api/cartas/listar":
+       u>             usuario = self.usuario_autenticado()
+>             if not usuario:
+>                 return
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "SELECT id, titulo, fecha FROM cartas WHERE usuario_id = ? ORDER BY id DESC",
+>                 (usuario["id"],)
+>             )
+>             filas = cur.fetchall()
+>             con.close()
+>
+>             cartas = []
+>             for fila in filas:
+>                 cartas.append({
+>                     "id": fila["id"],
+>                     "titulo": fila["titulo"],
+>                     "fecha": fila["fecha"]
+>                 })
+>
+>             self.responder_json(200, {
+>                 "ok": True,
+>                 "cartas": cartas
+>             })
+>             return
+>
+>         if self.path.startswith("/api/cartas/ver/"):
+>             usuario = self.usuario_autenticado()
+>             if not usuario:
+>                 return
+>
+>             prefijo = "/api/cartas/ver/"
+>             valor = self.path[len(prefijo):]
+>
+        >             if not valor.isdigit():
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "Id de carta no válido"
+>                 })
+>                 return
+>
+>             carta_id = int(valor)
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+        >             cur.execute(
+>                 "SELECT id, titulo, contenido, fecha FROM cartas WHERE id = ? AND usuario_id = ?",
+>                 (carta_id, usuario["id"])
+>             )
+>             fila = cur.fetchone()
+>             con.close()
+
+       >
+>             if not fila:
+>                 self.responder_json(404, {
+>                     "ok": False,
+>                     "error": "Carta no encontrada"
+>                 })
+>                 return
+>
+>             self.responder_json(200, {
+>                 "ok": True,
+>                 "carta": {
+>                     "id": fila["id"],
+>                     "titulo": fila["titulo"],
+>                     "contenido": fila["contenido"],
+>                     "fecha": fila["fecha"]
+>                 }
+>             })
+>             return
+>
+>         self.responder_json(404, {
+>             "ok": False,
+>             "error": "Ruta no encontrada"
+>         })
+>
+>     def do_POST(self):
+>         if self.path == "/api/usuarios/registro":
+>             datos = self.leer_json()
+>             if datos is None:
+>                 return
+>
+>             nombre = str(datos.get("nombre", "")).strip()
+>             password = str(datos.get("password", "")).strip()
+>
+>             if not nombre or not password:
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "Faltan nombre o password"
+>                 })
+>                 return
+>
+>             if len(nombre) < 3:
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "El nombre debe tener al menos 3 caracteres"
+>                 })
+>                 return
+>
+>             if len(password) < 4:
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "La password debe tener al menos 4 caracteres"
+>                 })
+>                 return
+>
+        >             password_hash = hash_password(password)
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+           try:>
+>             try:
+>                 while True:
+>                     identificacion = generar_identificacion()
+>                     token = generar_token()
+>                     try:
+        >                         cur.execute(
+>                             "INSERT INTO usuarios (nombre, password_hash, identificacion, token) VALUES (?, ?, ?, ?)",
+        >                             (nombre, password_hash, identificacion, token)
+>                         )
+>                         con.commit()
+        >                         break
+>                     except sqlite3.IntegrityError as e:
+>                         texto_error = str(e).lower()
+>                         if "nombre" in texto_error:
+>                             con.close()
+>                             self.responder_json(409, {
+>                                 "ok": False,
+>                                 "error": "Ese nombre ya existe"
+>                             })
+>                             return
+>
+>                 con.close()
+>
+        >                 self.responder_json(201, {
+>                     "ok": True,
+         "mensa>                     "mensaje": "Usuario creado",
+>                     "identificacion": identificacion,
+>                     "token": token
+>                 })
+>                 return
+    exce>
+>             except Exception as e:
+>                 con.close()
+>                 self.responder_json(500, {
+>                     "ok": False,
+>                     "error": f"Error interno: {e}"
+>                 })
+>                 return
+>
+       i>         if self.path == "/api/usuarios/login":
+>             datos = self.leer_json()
+>             if datos is None:
+>                 return
+>
+>             nombre = str(datos.get("nombre", "")).strip()
+        >             password = str(datos.get("password", "")).strip()
+>
+>             if not nombre or not password:
+        >                 self.responder_json(400, {
+>                     "ok": False,
+        >                     "error": "Faltan nombre o password"
+>                 })
+        >                 return
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "SELECT id, nombre, password_hash, identificacion, token FROM usuarios WHERE nombre = ?",
+>                 (nombre,)
+>             )
+>             fila = cur.fetchone()
+>             con.close()
+>
+>             if not fila or not verificar_password(password, fila["password_hash"]):
+>                 self.responder_json(401, {
+>                     "ok": False,
+>                     "error": "Credenciales incorrectas"
+>                 })
+>                 return
+>
+>             self.responder_json(200, {
+>                 "ok": True,
+>                 "mensaje": "Login correcto",
+>                 "token": fila["token"],
+>                 "identificacion": fila["identificacion"]
+>             })
+>             return
+>
+if self.>         if self.path == "/api/cartas/crear":
+        >             usuario = self.usuario_autenticado()
+        >             if not usuario:
+>                 return
+>
+>             datos = self.leer_json()
+>             if datos is None:
+>                 return
+>
+>             titulo = str(datos.get("titulo", "")).strip()
+>             contenido = str(datos.get("contenido", "")).strip()
+>
+            if n>             if not titulo or not contenido:
+>                 self.responder_json(400, {
+>                     "ok": False,
+>                     "error": "Faltan titulo o contenido"
+>                 })
+>                 return
+>
+>             fecha = datetime.now().isoformat()
+>
+>             con = obtener_conexion()
+>             cur = con.cursor()
+>             cur.execute(
+>                 "INSERT INTO cartas (usuario_id, titulo, contenido, fecha) VALUES (?, ?, ?, ?)",
+>                 (usuario["id"], titulo, contenido, fecha)
+>             )
+>             carta_id = cur.lastrowid
+>             con.commit()
+        >             con.close()
+>
+>             self.responder_json(201, {
+>                 "ok": True,
+>                 "mensaje": "Carta guardada",
+>                 "carta": {
+>                     "id": carta_id,
+>                     "titulo": titulo,
+>                     "fecha": fecha
+>                 }
+>             })
+>             return
+>
+>         self.responder_json(404, {
+>             "ok": False,
+>             "error": "Ruta no encontrada"
+>         })
+>
+> if __name__ == "__main__":
+>     iniciar_bd()
+>     servidor = HTTPServer(("0.0.0.0", 8000), MiServidor)
+>     print("Servidor escuchando en puerto 8000...")
+>     servidor.serve_forever()
+> EOF
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# head -n 20 app.py
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import sqlite3
+import secrets
+import hashlib
+from datetime import datetime
+
+DB_FILE = "datos.db"
+MAX_BODY_BYTES = 10240
+
+def hash_password(password):
+    salt = secrets.token_hex(16)
+    digest = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+    return f"{salt}${digest}"
+
+def verificar_password(password, guardado):
+    try:
+        salt, digest = guardado.split("$", 1)
+        nuevo = hashlib.sha256((salt + password).encode("utf-8")).hexdigest()
+        return secrets.compare_digest(nuevo, digest)
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker stop mi-api-contenedor
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker rm mi-api-contenedor
+mi-api-contenedor
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# docker run -d -p 8000:8000 -v "$(pwd):/app" --name mi-api-contenedor mi-api
+08f307ff9774ea663a21cf25e49a8c9a76121459bff0a359820526622c44a121
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/api/health
+{"ok": true, "mensaje": "API activa"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl -X POST http://localhost:8000/api/usuarios/login -H "Content-Type: application/json" -d "{\"nombre\":\"juan\",\"password\":\"1234\"}"
+{"ok": true, "mensaje": "Login correcto", "token": "38d5238b41165d379ea966d3c3805644e25d59aeed2b873ff83510c1c4844675", "identificacion": "2D9F470F"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker#
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/api/cartas/listar -H "Authorization: Bearer 38d5238b41165d379ea966d3c3805644e25d59aeed2b873ff83510c1c4844675"
+{"ok": true, "cartas": [{"id": 1, "titulo": "Segunda carta", "fecha": "2026-03-08T01:40:16.133540"}]}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl -X POST http://localhost:8000/api/cartas/crear -H "Content-Type: application/json" -H "Authorization: Bearer 38d5238b41165d379ea966d3c3805644e25d59aeed2b873ff83510c1c4844675" -d "{\"titulo\":\"Carta desde ruta nueva\",\"contenido\":\"Hola, esta carta fue creada usando /api/cartas/crear.\"}"{"ok": true, "mensaje": "Carta guardada", "carta": {"id": 4, "titulo": "Carta desde ruta nueva", "fecha": "2026-03-08T02:24:41.025229"}}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/H "Authorization: Bearer 38d5238b41165d379ea966d3c3805644e25d59aeed2b873ff83510c1c4844675"curl http://localhost:8000/api/cartas/listar -H "Authorization: Bearer 38d5238b41165d379ea966d3c3805644e25d59aeed2b873ff83510c1c4844675"
+{"ok": false, "error": "Token inválido"}{"ok": false, "error": "Token inválido"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# {"ok": true, "mensaje": "Carta guardada", "carta": {"id": 4, "titulo": "Carta desde ruta nueva", "fecha": "2026-03-08T02:24:41.025229"}}
+{ok:: command not found
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/H "Authorization: Bearer ..."
+tp://localhost:8000/api/cartas/listar -H "Authorization: Bearer ..."{"ok": false, "error": "Ruta no encontrada"}curl: (3) URL rejected: Malformed input to a URL function
+root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/api/cartas/listar -H "Authorization: Bearer ..."
+{"ok": false, "error": "Token inválido"}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker# curl http://localhost:8000/api/cartas/listar -H "Authorization: Bearer 38d5238b41165d379ea966d3c3805644e25d59aeed2b873ff83510c1c4844675"
+{"ok": true, "cartas": [{"id": 4, "titulo": "Carta desde ruta nueva", "fecha": "2026-03-08T02:24:41.025229"}, {"id": 1, "titulo": "Segunda carta", "fecha": "2026-03-08T01:40:16.133540"}]}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDriv "Authorization: Bearer 38d5238b41165d379ea966d3c3805644e25d59aeed2b873ff83510c1c4844675"
+{"ok": true, "carta": {"id": 4, "titulo": "Carta desde ruta nueva", "contenido": "Hola, esta carta fue creada usando /api/cartas/crear.", "fecha": "2026-03-08T02:24:41.025229"}}root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/root@DESKTOP-H61HI3I:/mnt/c/Users/abund/OneDrive/Escritorio/app1Doker#

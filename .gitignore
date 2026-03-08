@@ -1,0 +1,4 @@
+datos.db
+app.py.bak
+__pycache__/
+*.pyc
